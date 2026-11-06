@@ -145,4 +145,5 @@ These are fictional numbers. Running the seed twice leaves exactly one Company, 
 
 - Better Auth tables (`user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`). `company` gains a unique `organization_id` linking it to a Better Auth organization.
 - `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `approval`, `incident`, `fallback` lists, audit log, retention job.
-- Declared sleep and condition answers are sensitive. They get a separate table with a retention timestamp when the Risk Score lands.
+- Declared sleep and condition answers are sensitive. They get a separate table with a retention timestamp when the Risk Score lands. Declared Weather is not sensitive and stays on `journey`.
+- The Risk Score issue adds `CREATE TYPE weather_condition AS ENUM ('clear', 'rain', 'snow', 'fog_or_smoke', 'ice', 'wind', 'other')`, ordered to match the numbers a Traveller replies with in `BACKEND.md`. It adds `declared_weather weather_condition` and `fetched_weather weather_condition` to `journey`, both nullable because a Journey declared before the weather source answers has neither, plus `weather_verified boolean NOT NULL DEFAULT false` for the fail-closed case in `SPEC.md`. It also adds `weather` and the four other Risk Score steps to the `declaration_step` enum.

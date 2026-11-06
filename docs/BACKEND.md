@@ -158,6 +158,18 @@ Triggered by `JOURNEY`. Idle text from a person with no Journey: "Text JOURNEY t
 
 Invalid answer: repeat the question with the hint in the Validation column, up to `MAX_BAD_INPUT` times in a row.
 
+### Risk Score questions (not in the slice)
+
+`SPEC.md` declares ten answers. The five that exist only to feed the Risk Score arrive with that issue, inserted in the `SPEC.md` order between `arrival` and `hands_free`: hours slept, physical condition, mental condition, `weather`, phone coverage. The slice asks the five above and nothing more.
+
+The `weather` step is specified now because its answer set becomes a Postgres enum, and `DATABASE.md` makes adding a value a migration. See `adr/0008-declared-weather-answer-set.md`.
+
+| Step | Question | Validation |
+|---|---|---|
+| `weather` | What is the weather like? Reply with a number. 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other hazard. | one integer 1 to 7 |
+
+A number is required rather than a word: a misspelling such as "claudy" would burn a `MAX_BAD_INPUT` strike and can cancel the Journey, and numbered replies already carry Route choice and the 1-to-3 condition answers. One answer only. Rain with wind is common, but both score the same single point, so multiple answers would add parsing for no effect on the Risk Score.
+
 ## Jobs
 
 Library: `pg-boss`. Verify its current API with `npx ctx7@latest docs` when installing. Payloads hold ids only, validated with zod in `queues.ts`.

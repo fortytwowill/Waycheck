@@ -118,4 +118,4 @@ Twilio gateway and webhook, Watchdog and Degraded Mode, Voice Confirmation, Cons
 
 ## Related
 
-- `SPEC.md`, `GLOSSARY.md`, `docs/adr/0001` to `0006`
+- `SPEC.md`, `GLOSSARY.md`, `docs/adr/0001` to `0008`
