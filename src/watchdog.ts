@@ -1,0 +1,96 @@
+import { systemClock } from './server/clock';
+import { getConfig } from './server/config';
+import { getDb } from './server/db/client';
+import { createGateway } from './server/gateway/create-gateway';
+import { createLogger } from './server/log';
+import { runWatchdogCycle, type WatchdogDeps } from './server/watchdog/cycle';
+
+/**
+ * The `watchdog` process: the fourth process, alongside `web`, `worker` and
+ * `db`. It is started independently of the worker on purpose, because a
+ * supervisor that restarts them together would lose the only witness to the
+ * worker's death (`docs/adr/0006-independent-watchdog-and-fail-closed.md`).
+ *
+ * It builds its own gateway instance rather than sharing the worker's, so a
+ * Degraded Mode text does not depend on anything in the process that died
+ * (invariant 5 still decides which gateway: the default prints).
+ */
+
+/** Seconds to wait for the dead-man URL before giving up on the ping. */
+const DEADMAN_TIMEOUT_SECONDS = 5;
+
+const MS_PER_SECOND = 1000;
+
+async function pingDeadman(url: string): Promise<void> {
+  const response = await fetch(url, {
+    method: 'GET',
+    signal: AbortSignal.timeout(DEADMAN_TIMEOUT_SECONDS * MS_PER_SECOND),
+  });
+
+  if (!response.ok) {
+    throw new Error(`the dead-man URL answered ${String(response.status)}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const config = getConfig();
+  const { db, close } = getDb(config.databaseUrl);
+  const log = createLogger(
+    { level: config.logLevel, now: () => systemClock.now() },
+    { process: 'watchdog' },
+  );
+
+  const deps: WatchdogDeps = {
+    db,
+    clock: systemClock,
+    log,
+    gateway: createGateway(config, log),
+    config,
+    pingDeadman,
+  };
+
+  if (!config.deadmanUrl) {
+    // Not fatal, but it is the one failure nothing inside the host can catch.
+    log.warn('watchdog: DEADMAN_URL is not set, so no outside service watches this host');
+  }
+
+  log.info('watchdog started', {
+    intervalSec: config.watchdogIntervalSec,
+    heartbeatStaleSec: config.heartbeatStaleSec,
+    jobOverdueGraceMin: config.jobOverdueGraceMin,
+  });
+
+  let stopping = false;
+
+  const tick = async (): Promise<void> => {
+    if (stopping) return;
+    try {
+      await runWatchdogCycle(deps);
+    } catch (error: unknown) {
+      // A cycle that throws means the Watchdog itself is broken. It keeps
+      // ticking rather than exiting: a Watchdog that quits on one bad cycle
+      // leaves nobody watching, which is worse than a logged error.
+      log.error('watchdog: the cycle failed', { error });
+    }
+  };
+
+  await tick();
+  const timer = setInterval(() => void tick(), config.watchdogIntervalSec * MS_PER_SECOND);
+
+  const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+    if (stopping) return;
+    stopping = true;
+    log.info('watchdog stopping', { signal });
+    clearInterval(timer);
+    await close();
+    log.info('watchdog stopped');
+  };
+
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      void shutdown(signal);
+    });
+  }
+}
+
+await main();
