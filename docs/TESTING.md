@@ -1,0 +1,56 @@
+# Testing
+
+## Tools
+
+vitest, real Postgres from Docker Compose (`db-test` service on port 5433, `DATABASE_URL_TEST`), no network access. A test that needs the internet is a bug in the test.
+
+## Layers
+
+| Layer | Scope | Database | Clock |
+|---|---|---|---|
+| Unit | `src/server/domain/**` pure functions | none | `FixedClock` |
+| Integration | `handleInbound`, job handlers, transitions, repos | real, truncated between tests | `FixedClock`, advanced by hand |
+| End to end | simulator and worker together: full Journey from `JOURNEY` to `ARRIVED` | real | `FixedClock` with the job runner driven by `boss.fetch` in the test |
+
+Do not sleep in tests. Advance the injected clock and run due jobs explicitly.
+
+## Test cards
+
+Every test, or a describe block of closely related tests, has a comment above it:
+
+```ts
+// protects: a missed Check-in produces exactly one Monitor alert
+// fails_when: zero alerts, or two alerts when the job runs twice
+// no_claim: does not prove the text reaches a phone; FakeGateway stands in for Twilio
+it('flags an unanswered Check-in once', async () => { /* ... */ });
+```
+
+`protects` names the observable behaviour. `fails_when` names the wrong result the test rejects. `no_claim` says what green does not prove, including what is faked.
+
+## Rules
+
+- A bug fix starts with a failing test that reproduces it.
+- Never change a test, threshold, timeout or snapshot to make it pass without saying so on its own line in the summary, with the reason.
+- Use fictional numbers only: `+1403555010x`.
+- Truncate tables in `beforeEach`, never rely on test order.
+- Coverage target: 80% lines on `src/server/domain`. Report the observed number.
+
+## Required tests for the slice
+
+| Area | What | Layer |
+|---|---|---|
+| `phone` | E.164 normalising, rejects junk | unit |
+| `parse-time` | `14:30` in `America/Edmonton`, rejects `25:00`, `3pm`, past time, midnight crossing | unit |
+| `reply` | classes in the table, emoji, punctuation, lower case | unit |
+| `schedule` | 90 min, 2 h, 3 h, 6 h, 7 h examples from `BACKEND.md` | unit |
+| `transitions` | every allowed edge works, every other edge throws | unit |
+| `handleInbound` | unknown sender gets no reply; duplicate SID processed once; second `JOURNEY` while active refused | integration |
+| declaration | full happy path; hands-free `NO` cancels; three bad answers cancel; idle expiry | integration |
+| `START` | creates the right Check-ins and jobs; late `START` keeps duration | integration |
+| Check-in | `OK` in window confirms; no reply flags and alerts Monitor once; late `OK` confirms a flagged one | integration |
+| Arrival | `ARRIVED` closes; `YES` closes; `NO` alerts Monitor now; silence alerts Monitor after wait, once | integration |
+| outbox | job runs twice, one message sent; gateway fails twice then succeeds; gateway always fails gives `failed` row and error log | integration |
+| durability | stop the worker with a job due, restart, job runs once | integration |
+| full Journey | `JOURNEY` to `ARRIVED` through the simulator | end to end |
+| dev tools guard | startup throws when `NODE_ENV=production` and `DEV_TOOLS_ENABLED=true`; `assertDevTools()` fails for a non-local host; dev routes return 404 when the flag is false | integration |
+| dev isolation | the lint rule fails a file outside `src/dev` that imports from it | lint check |

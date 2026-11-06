@@ -1,0 +1,78 @@
+# Development tools
+
+Tools that help while building and are switched off or deleted when the application is done. They never run in production.
+
+## Inventory
+
+| Tool | Purpose | Start | Where | Off switch |
+|---|---|---|---|---|
+| Mailpit | Catches all outgoing email: magic-link sign-in, bug reports, Undelivered Alert and outage emails | `pnpm dev:tools` | inbox `http://127.0.0.1:8025`, SMTP `127.0.0.1:1025` | stop the `dev-tools` profile; set real SMTP settings |
+| Dev console | In-app page: send texts as the Traveller or Monitor, read every text Waycheck "sent", see Journeys and jobs | `pnpm dev` with `DEV_TOOLS_ENABLED=true` | `http://localhost:3000/dev` | `DEV_TOOLS_ENABLED=false`, or delete `src/dev/` and `app/dev/` |
+| Simulator | Same as the console's send form, from the terminal | `pnpm sim --from +14035550101 --body START` | terminal | delete `scripts/sim.ts` |
+| Drizzle Studio | Browse and edit tables | `pnpm db:studio` | `https://local.drizzle.studio` | do not run it |
+| Test database | Throwaway Postgres on port 5433 for vitest | `docker compose up -d db-test` | `127.0.0.1:5433` | needed by tests, keep |
+| Tunnel | Public HTTPS URL to the local web server for Twilio webhooks | `docker compose --profile tunnel up -d tunnel` | URL in `docker compose logs tunnel` | stop it. Unused until the Twilio issue |
+
+New scripts: `pnpm dev:tools` runs `docker compose --profile dev-tools up -d`. `pnpm db:studio` runs `drizzle-kit studio`.
+
+## Three layers of off switch
+
+1. **Compose profile.** Tool containers sit behind the `dev-tools` and `tunnel` profiles. A plain `docker compose up` never starts them.
+2. **Environment flag.** `DEV_TOOLS_ENABLED` defaults to `false`. `config.ts` throws at startup if `NODE_ENV=production` and the flag is `true`. In-app dev code checks the flag through one function, `assertDevTools()`.
+3. **Code isolation.** All dev-only code lives in `src/dev/`, `app/dev/` and `app/api/dev/`. Nothing else imports from `src/dev`. An eslint `no-restricted-imports` rule enforces that. Retiring the tools means deleting those folders and the compose profiles, with no other edit.
+
+## Dev console
+
+Route `/dev`, built in the last step of the slice. Dev route handlers return 404 unless `assertDevTools()` passes. It passes only when all three hold: `DEV_TOOLS_ENABLED=true`, `NODE_ENV` is not `production`, and the request host is `localhost` or `127.0.0.1`. The host check is a second line of defence, not a substitute for the flag.
+
+| Tab | Shows |
+|---|---|
+| Simulate | pick a person (Traveller or Monitor), type a message, send. Calls `handleInbound` with a synthetic provider SID, the same path as `pnpm sim` |
+| Messages | newest `message_log` rows, both directions, status, attempts, error |
+| Journeys | each Journey with state, step, Check-ins and their states |
+| Jobs | pg-boss queue contents: queue, state, start time, retry count |
+
+The console is read-only apart from Simulate. It never edits state by hand, so it cannot hide a bug in the transition rules.
+
+## Email in development
+
+Real email arrives with the console and Better Auth issues, but the infrastructure is ready now.
+
+```
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_SECURE=false
+MAIL_FROM=waycheck@localhost
+```
+
+Application code sends through a small `Mailer` interface, never directly through a library:
+
+```ts
+interface Mailer {
+  send(input: { to: string; subject: string; text: string; html?: string }): Promise<void>;
+}
+```
+
+In development the SMTP implementation points at Mailpit. In production it points at the real provider through the same four settings. Mailpit needs no credentials. Production SMTP credentials are secrets and come from the environment.
+
+## Hygiene
+
+- Every dev port binds to `127.0.0.1`. Never publish Mailpit, Drizzle Studio or the dev console on a network interface. Mailpit has no login.
+- Mailpit stores real-looking messages. Use fictional addresses and numbers only.
+- The tunnel exposes the local app publicly. Run it only while testing a webhook, and stop it after.
+- Dev passwords in `docker-compose.yml` are throwaway. Production secrets never appear in the repository.
+
+## Retiring the tools
+
+When the application is done:
+
+1. Set `DEV_TOOLS_ENABLED=false` in every deployed environment. Confirm `/dev` returns 404.
+2. Stop and remove the `dev-tools` and `tunnel` containers.
+3. Delete `src/dev/`, `app/dev/`, `app/api/dev/`, `scripts/sim.ts` and the eslint exception.
+4. Remove the `dev-tools` and `tunnel` services and profiles from `docker-compose.yml`, and the `dev:tools` and `sim` scripts.
+5. Remove the `SMTP_*` development values from `.env.example` and point `Mailer` at the real provider.
+6. Run `pnpm typecheck`, `pnpm lint` and `pnpm test`. All must pass with no reference left to `src/dev`.
+
+## Later tools (not in the slice)
+
+Added by their own issues, behind the same profile and flag: a mock Google Maps and weather server for offline Route and Risk Score tests, a stub dead-man endpoint for the Watchdog, Playwright for console end-to-end tests, and Twilio test credentials once an account exists.
