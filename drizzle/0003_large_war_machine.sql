@@ -1,0 +1,1 @@
+ALTER TABLE "check_in" ADD COLUMN "voice_called_at" timestamp with time zone;
