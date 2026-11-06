@@ -65,6 +65,41 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 
 | `voice` | the ladder read from a dedupe key, including a Fallback rung, a row with no key, and a key that must not nest one Fallback inside another; the script URL built from `PUBLIC_BASE_URL`; all five XML characters escaped; the alert spoken twice |  unit |
 
+## Known hazard: the tests pin a stale time-zone rule
+
+**CI is red for this reason and the code is not at fault.** Found 2026-11-06 on
+the first CI run.
+
+Every test that hardcodes a UTC instant for an Edmonton wall time, or the
+reverse, bakes in that zone's daylight-saving rules as they stood when the test
+was written. Those rules changed: tzdata **2026e** has Alberta on permanent
+daylight time, so `America/Edmonton` stays UTC-6 from November 2026 instead of
+returning to UTC-7. tzdata **2026a** still has the old rule.
+
+The offset therefore depends on the tzdata bundled with the running Node:
+
+| Node | tzdata | 14:30 Edmonton on 2026-11-06 |
+|---|---|---|
+| 22.23.4 (CI) | 2026e | `20:30Z` (UTC-6, permanent MDT) |
+| 26.5.0 (this machine) | 2026a | `21:30Z` (UTC-7, MST) |
+
+`parse-time.ts` is correct: it reads the offset from `Intl` rather than assuming
+one, which is exactly why it follows the law change. The fixtures are what is
+wrong, and the fixture date `2026-11-06` is the worst possible choice because it
+sits on the far side of the change.
+
+The fix, not yet done: move the fixture instants to a date both tzdata versions
+agree on, and assert the **wall clock** rather than the UTC instant wherever the
+test is really about what a Traveller typed and what a text says. A test that
+says "the Traveller asked for 14:30 and the text reads 14:30" holds under any
+tzdata; one that says "14:30 is `21:30Z`" is a snapshot of Alberta's statute.
+
+**The product hazard this exposes is worth more than the test failure.** `web`,
+`worker` and `watchdog` each read the offset from their own process's tzdata, so
+two processes on different Node builds would disagree about when a Check-in is
+due, by an hour, for Journeys after November 2026. Deploy every process from one
+image, and treat a Node upgrade as a change that needs the timings re-checked.
+
 A test that reads the job queue's depth must call `clearJobQueue` in its
 `beforeEach`. The Waycheck tables are truncated between cases but pg-boss's are
 not, so jobs left by the durability and end-to-end tests otherwise read as a
