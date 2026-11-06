@@ -110,11 +110,43 @@ This is above the 1 to 3 day guideline for one issue. If it must be split: steps
 
 ## Out of scope
 
-Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, Mantine screens beyond the placeholder, bug-report footer, theme toggle, sending real email (only Mailpit infrastructure ships), Twilio gateway, inbound webhook and signature check, delivery status callbacks, per-Company credentials, rest-stop Check-ins, Monitor acknowledgement and closing, Watchdog, Live Board.
+Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, Mantine screens beyond the placeholder, bug-report footer, theme toggle, sending real email (only Mailpit infrastructure ships), Twilio gateway, inbound webhook and signature check, delivery status callbacks, per-Company credentials and the Settings page that holds them (`.gstack/spec-drafts/issue-5-service-credentials.md`), rest-stop Check-ins, Monitor acknowledgement and closing, Watchdog, Live Board.
 
 ## Child issues that follow
 
-Twilio gateway and webhook, Watchdog and Degraded Mode, Voice Confirmation, Console with Better Auth and Live Board, Routes and Daylight Window, Risk Score and Approval, Incidents, Reports, theme toggle and Bug Report footer.
+Watchdog and Degraded Mode is **done**: `src/watchdog.ts`, `pnpm watchdog`, the
+`heartbeat` and `outage` tables, and START failing closed on an open outage. Two
+parts of it wait on other children, and both are recorded under "Known gaps" in
+`docs/BACKEND.md`: Degraded Mode cannot text the Admins until Better Auth gives
+an Admin an identity, and the per-Company messaging health check needs Twilio.
+
+Twilio gateway and webhook is **done**: `TwilioGateway`, `createGateway`,
+`POST /api/sms` and `POST /api/sms/status`, both signature-verified. Two things
+it did not do: credentials are still environment variables rather than encrypted
+per-Company rows (`docs/adr/0001`, the Settings page child), and a failed alert
+still has no Fallback or Undelivered Alert behind it.
+
+Delivery confirmation and the Undelivered Alert are **done**: the
+`message.confirm` job, the `Mailer` port with its SMTP and logging
+implementations, one SMS retry, and the Undelivered Alert email. The Fallback
+list and the voice call that `SPEC.md` Reliability 2 places between the retry and
+the Undelivered Alert are not built, so the escalation skips from the retry to
+the operator.
+
+Voice for Monitor alerts is **done**, which `SPEC.md:91` puts before the
+Traveller's Voice Confirmation: `placeCall`, the `message_channel` column, the
+`/api/voice/script` TwiML route, and the voice rung in the ladder.
+
+The Traveller's Voice Confirmation is **done**: the `voice_called_at` claim, the
+`checkin.voice.window` job (T2), the `<Gather>` script and the keypress route,
+which confirms through the same function the inbound `OK` path uses.
+
+Fallback lists are **done**: the `fallback` table, the per-person ladder in
+`nextEscalation`, and the escalation reading a position directly so a list edited
+mid-escalation cannot change which person a rung meant. Nothing manages the list
+yet; that is the Settings page.
+
+Still to come: Console with Better Auth and Live Board, Service credentials and Settings page, Fallback lists, Routes and Daylight Window, Risk Score and Approval, Incidents, Reports, theme toggle and Bug Report footer.
 
 ## Related
 

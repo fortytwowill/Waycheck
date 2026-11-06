@@ -4,9 +4,32 @@ Journey management by SMS for people who travel by road. A Traveller declares a 
 
 ## Status
 
-Design is done. No code exists yet. The first build is the thin slice in `docs/BUILD-PLAN.md`.
+The thin slice in `docs/BUILD-PLAN.md` is built: steps 1 to 9, plus the Watchdog
+and Degraded Mode. Gates green on the working tree of `feat/foundation-outbox`.
 
-**The slice is not safe for real travellers.** It has no Watchdog, no Voice Confirmation and no Live Board. Use test phone numbers only. Never point it at a real Twilio number until those child issues land.
+**Still not safe for real travellers.** The Watchdog catches a dead worker, and
+the Twilio gateway and both webhooks exist, so a text *can* now reach a real
+phone. An unconfirmed Monitor alert is retried once by SMS, then placed as a
+voice call, then raises the Undelivered Alert to the operator by email.
+
+The Traveller's Voice Confirmation is built too: a Check-in unanswered by text
+earns a call asking for a keypress, and only an unanswered call alerts the
+Monitor.
+
+The full escalation ladder in `SPEC.md` Reliability 2 now runs: for each person
+a text, an SMS retry and a voice call, then the next Fallback, then the
+Undelivered Alert to the operator.
+
+One gate from the original list remains: there is **no Live Board**, so nothing
+shows a Monitor or an Admin what is happening, and an Undelivered Alert is
+visible only in an email and a log line. Nothing manages the Fallback list
+either: rows are made by hand or by `pnpm seed`. Keep `SMS_PROVIDER=fake` and
+test numbers only until the console lands.
+
+`SMS_PROVIDER` defaults to `fake` and sending for real takes an explicit
+`SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
+numbers only. Do not point Waycheck at a real Twilio number, or enrol a real
+Traveller, until Voice Confirmation and the Live Board land.
 
 ## Read order
 
@@ -26,7 +49,7 @@ Design is done. No code exists yet. The first build is the thin slice in `docs/B
 
 TypeScript (strict), Next.js App Router, Postgres, Drizzle ORM with `postgres` driver, `pg-boss` for durable jobs, zod at every boundary, vitest, pnpm, Docker Compose. Later: Better Auth, Mantine v9, Twilio, Google Maps.
 
-Process model: `web` (Next.js), `worker` (job runner), `db`. In development, web and worker run with pnpm and only the databases and tools run in Docker. The Watchdog is a fourth process, added by its own child issue. Development tools: Mailpit, a dev console, Drizzle Studio and a tunnel, all switchable off (`docs/DEVTOOLS.md`).
+Process model: `web` (Next.js), `worker` (job runner), `watchdog`, `db`. In development, web, worker and watchdog run with pnpm and only the databases and tools run in Docker. The Watchdog is started independently of the worker on purpose (`docs/adr/0006`). Development tools: Mailpit, a dev console, Drizzle Studio and a tunnel, all switchable off (`docs/DEVTOOLS.md`).
 
 ## Commands
 
@@ -35,12 +58,13 @@ These names are fixed. Create them in `package.json` exactly.
 ```bash
 pnpm dev            # web
 pnpm worker         # job runner
+pnpm watchdog       # Watchdog: detects a dead worker and raises Degraded Mode
 pnpm test           # vitest run
 pnpm typecheck      # tsc --noEmit
 pnpm lint           # eslint .
 pnpm db:generate    # drizzle-kit generate
 pnpm db:migrate     # drizzle-kit migrate
-pnpm seed           # idempotent: Company, Monitor, Traveller
+pnpm seed           # idempotent: Company, Monitor, Traveller, Fallback
 pnpm sim            # simulate an inbound SMS: pnpm sim --from +14035550101 --body START
 pnpm dev:tools      # docker compose --profile dev-tools up -d (Mailpit)
 pnpm db:studio      # drizzle-kit studio
@@ -83,7 +107,12 @@ Bug fix starts with a failing test that reproduces it. New behaviour starts with
 
 ## Out of scope for the slice
 
-Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, bug-report footer, theme toggle, Twilio webhook and gateway, per-Company encrypted credentials. Do not start these. Each is a later child issue.
+Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, bug-report footer, theme toggle, per-Company encrypted credentials. Do not start these. Each is a later child issue.
+
+Built since the slice closed, with their own sections above: the Watchdog and
+Degraded Mode, and the Twilio gateway with both webhooks. Twilio credentials
+still come from the environment; moving them to encrypted per-Company storage is
+the Settings page child issue (`docs/adr/0001`).
 
 ## Skill routing
 

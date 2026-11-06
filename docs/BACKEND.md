@@ -21,7 +21,8 @@ Read `DATABASE.md` first. Terms are in `GLOSSARY.md`.
 ```
 
 - `web`: Next.js. In the slice it serves `GET /api/health`, a placeholder page and, only when development tools are enabled, the `/dev` console (`DEVTOOLS.md`).
-- `worker`: `src/worker.ts`, runs every job handler. Run at least two replicas in production so one crash does not stall alerts.
+- `worker`: `src/worker.ts`, runs every job handler. Run at least two replicas in production so one crash does not stall alerts. It also writes the `heartbeat` row every `WORKER_HEARTBEAT_SEC` on a plain timer.
+- `watchdog`: `src/watchdog.ts`, the fourth process. Started independently of the worker, because a supervisor that restarts both together loses the only witness to the worker's death. See "Watchdog" below.
 - Web and worker share `src/server/**`. Nothing in `src/server` imports from `app/`.
 
 ## Layout
@@ -118,9 +119,15 @@ During declaration, the answer is read for the current step and class matching i
 | From | To | Trigger |
 |---|---|---|
 | `scheduled` | `prompted` | `checkin.prompt` runs at `due_at` and the Journey is `underway` |
-| `prompted` | `confirmed` | Traveller replies `OK` |
-| `prompted` | `flagged` | `checkin.window` runs after `CHECKIN_REPLY_WINDOW_MIN` with no reply |
+| `prompted` | `confirmed` | Traveller replies `OK`, **or** presses 1 on the Voice Confirmation |
+| `prompted` | `flagged` | `checkin.voice.window` runs after `VOICE_REPLY_WINDOW_MIN` with neither a reply nor a keypress |
 | `flagged` | `confirmed` | Traveller replies `OK` late. `flag_alerted_at` stays set as the record |
+
+The ladder is `SPEC.md` "Escalation ladders": prompt, T1, call, T2, Monitor.
+A Check-in waiting for a keypress is **still `prompted`**; the call is recorded
+by `voice_called_at`, a flag rather than a state, so this table and invariant 4
+are untouched. `claimVoiceCall` is the conditional update that makes one call
+however many times `checkin.window` runs.
 
 An unclear reply while `prompted` gets one re-prompt (`reprompted` becomes true). A second unclear reply is ignored and counts as no reply.
 
@@ -152,8 +159,8 @@ Triggered by `JOURNEY`. Idle text from a person with no Journey: "Text JOURNEY t
 |---|---|---|
 | `start_point` | Where are you starting from? | 2 to 100 characters |
 | `destination` | Where are you going? | 2 to 100 characters |
-| `departure` | What time are you leaving today? Use 24-hour time, like 14:30. | `HH:MM`, Company time zone, today, not more than 15 minutes in the past |
-| `arrival` | What time do you expect to arrive? Use 24-hour time, like 18:00. | `HH:MM`, same day, after departure, duration at most 14 hours |
+| `departure` | What time are you leaving today? For example 14:30 or 3pm. | `HH:MM`, `HHMM`, `3pm`, `3 pm`, `3:00 pm`, case ignored; Company time zone, today, not more than `DEPARTURE_PAST_TOLERANCE_MIN` in the past. A bare hour such as `3` is refused as ambiguous |
+| `arrival` | What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today. | Same forms as `departure`; later today in the Company time zone, after departure, duration at most `MAX_JOURNEY_HOURS`. Duration is measured between instants, so it stays correct across a daylight-saving change |
 | `hands_free` | Will you use a hands-free (Bluetooth) device while driving? Reply YES or NO. | `YES` or `NO` |
 
 Invalid answer: repeat the question with the hint in the Validation column, up to `MAX_BAD_INPUT` times in a row.
@@ -178,10 +185,12 @@ Library: `pg-boss`. Verify its current API with `npx ctx7@latest docs` when inst
 |---|---|---|
 | `message.send` | outbound row inserted | send `pending` row through the gateway; set `sent` and `provider_sid`; on error increment `attempts`, rethrow so pg-boss retries; after `MAX_SEND_ATTEMPTS` set `failed` and log an error |
 | `message.sweep` | every minute (cron) | enqueue `message.send` for `pending` rows older than one minute |
+| `message.confirm` | a tracked purpose's send succeeds, plus `DELIVERY_WAIT_MIN`. A `checkin_prompt` escalates by enqueuing `checkin.window` at once, bringing the Voice Confirmation forward rather than climbing the alert ladder (`SPEC.md` Reliability 2); it is never retried by SMS and never raises an Undelivered Alert, because the Check-in ladder already ends in a Monitor alert | `SPEC.md` Reliability 1 and 2. `delivered`: nothing. Still `pending` or `sending`: nothing, because the send path still owns it and the next successful send arms its own timer. Still `sent`: mark `undelivered` with the reason, then escalate. Already `undelivered` or `failed`: escalate. Escalating climbs the ladder in `SPEC.md` Reliability 2, read from the dedupe key by `nextEscalation`: for each person, one SMS retry (`:retry`), then a voice call (`:retry:voice`, a row with `channel` `voice`); then the next Fallback (`:f1`, `:f2`, …), who gets the same three channels; then the Undelivered Alert once every person and channel has failed. Each rung is a new row, so the attempt that failed stays as the record of it |
 | `declaration.expire` | each declaring inbound | if Journey is `declaring` and idle past `DECLARATION_IDLE_MIN`, expire it |
 | `ready.expire` | Journey becomes `ready` | if still `ready` past departure + `READY_EXPIRY_MIN`, expire it |
 | `checkin.prompt` | at `due_at` | if Journey `underway` and Check-in `scheduled`: mark `prompted`, queue prompt, schedule `checkin.window` |
-| `checkin.window` | prompt time + reply window | if Check-in still `prompted`: mark `flagged`, queue Monitor alert |
+| `checkin.window` | prompt time + `CHECKIN_REPLY_WINDOW_MIN` (T1) | if Check-in still `prompted`: claim `voice_called_at`, queue the Voice Confirmation as a `voice` row, schedule `checkin.voice.window`. The Monitor is **not** alerted here |
+| `checkin.voice.window` | the call + `VOICE_REPLY_WINDOW_MIN` (T2) | if Check-in still `prompted`: mark `flagged`, queue Monitor alert. The last rung of the Check-in ladder |
 | `arrival.prompt` | effective arrival time | if `underway` and `arrival_prompt_sent_at` null: set it, queue prompt, schedule `arrival.alert` |
 | `arrival.alert` | prompt time + `ARRIVAL_ALERT_WAIT_MIN` | if `underway` and `arrival_alert_sent_at` null: set it, queue Monitor alert |
 
@@ -201,13 +210,39 @@ interface MessageGateway {
 }
 ```
 
-- `FakeGateway` returns a synthetic SID, records the message in memory for tests, and logs it. It can be told to fail a number of times, so tests exercise retry.
-- The Twilio gateway, signature verification (`X-Twilio-Signature`), the inbound route and delivery status callbacks belong to a later child issue. Do not add the `twilio` dependency in the slice.
+- `FakeGateway` returns a synthetic SID, records the message in memory for tests, and logs it. It can be told to fail a number of times, so tests exercise retry. Its SID carries a random run id, because `provider_sid` is uniquely indexed and a counter that restarts at 1 collides with rows an earlier run left behind.
+- `placeCall` is the channel switch. The provider fetches the words from `/api/voice/script` when the call connects, so the row's id travels in the URL rather than its body. `message.send` places a call instead of a text when the row's `channel` is `voice`.
+- `TwilioGateway` sends for real. `src/server/gateway/twilio-gateway.ts` and `src/server/gateway/twilio-signature.ts` are the only files permitted to import `twilio`; the eslint ban holds everywhere else (invariant 5).
+- `createGateway(config, log)` chooses. It returns `FakeGateway` unless `SMS_PROVIDER=twilio`, whatever `NODE_ENV` says, so sending for real is an explicit act. `config.ts` refuses to start a `twilio` process without `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `PUBLIC_BASE_URL`.
+
+### Webhooks
+
+Both answer 404 unless `SMS_PROVIDER=twilio`, and both verify
+`X-Twilio-Signature` before reading anything from the body. Twilio signs the URL
+it was configured with, which behind a tunnel or a proxy is not the URL the
+process sees, so the check uses `PUBLIC_BASE_URL`.
+
+| Route | What it does |
+|---|---|
+| `POST /api/sms` | the only way a real text enters Waycheck. Verifies the signature, validates the fields with zod, then hands off to `handleInbound`, which owns the unknown sender, the duplicate SID, the transaction and the jobs. Answers 204 with no body: Waycheck replies through the outbox, never with TwiML |
+| `POST /api/voice/checkin` | the keypress on a Voice Confirmation. Pressing `1` confirms through `confirmAwaitingCheckIn`, the same function the inbound `OK` path uses, so the two ways of answering a Check-in cannot drift apart. The Journey comes from the `message_log` row the call was placed for, so the digits are the only thing the caller supplies. Any other key, or none, confirms nothing and leaves T2 to decide |
+| `GET` or `POST /api/voice/script` | what the provider speaks when a call connects. A `checkin_voice_prompt` row gets the `<Gather>` script; anything else gets the alert spoken twice. The words come from the `message_log` row the `messageId` names, never from the query string, so the URL cannot be edited into making Waycheck say something else. `escapeXml` guards the document, because an alert carries a Traveller's own words |
+| `POST /api/sms/status` | delivery receipts for **both** channels. Twilio posts a message receipt (`MessageSid`, `MessageStatus`) and a call receipt (`CallSid`, `CallStatus`) to the same URL, so the route accepts either shape and maps each with its own table: a call's `completed` is `delivered`, `busy` and `no-answer` are `undelivered`. The two tables are kept apart because `completed` and `queued` mean different things in each. `src/server/domain/delivery.ts` maps Twilio's status onto `message_status`; an unrecognised status is logged and ignored rather than guessed at. A terminal row never moves, because receipts can arrive out of order and a late `sent` must not erase a `delivered` |
+
+The web process never sends. `webDeps()` hands `handleInbound` a `FakeGateway`
+on purpose: an inbound text commits a `message_log` row and the `message.send`
+job in the worker is what reaches a phone. A web process that could send would
+be a second path to a Traveller with no outbox behind it.
 
 ## SMS copy and purposes
 
 All strings are functions in `messages.ts`. Message `purpose` values:
-`declaration_question`, `declaration_hint`, `declaration_summary`, `declaration_blocked`, `journey_cancelled`, `journey_expired`, `start_confirmation`, `checkin_prompt`, `checkin_reprompt`, `checkin_none_due`, `arrival_prompt`, `arrival_thanks`, `monitor_will_call`, `monitor_alert_missed_checkin`, `monitor_alert_not_arrived`, `idle_help`.
+`declaration_question`, `declaration_hint`, `declaration_summary`, `declaration_blocked`, `journey_cancelled`, `journey_expired`, `start_confirmation`, `start_refused_degraded`, `checkin_prompt`, `checkin_reprompt`, `checkin_none_due`, `checkin_voice_prompt` (a `voice` row, whose words come from `/api/voice/script` rather than its body), `arrival_prompt`, `arrival_thanks`, `monitor_will_call`, `monitor_alert_missed_checkin`, `monitor_alert_not_arrived`, `idle_help`.
+
+Sent by the Watchdog, outside the outbox: `degraded_mode_traveller`,
+`degraded_mode_monitor`, `monitoring_restored_traveller`,
+`monitoring_restored_monitor`. The list is `WATCHDOG_PURPOSES` in
+`src/server/db/repo/message-log.ts`, which the sweep's recovery path excludes.
 
 Required wording (adjust only for length):
 
@@ -216,8 +251,35 @@ Required wording (adjust only for length):
 - Arrival prompt: "Waycheck: Have you arrived at {destination}? Reply YES or NO."
 - Missed Check-in alert to the Monitor: "Waycheck ALERT: {traveller} did not answer check-in {n} on their Journey from {start} to {destination}. Due {HH:MM}. Please call {traveller phone}."
 - Not-arrived alert to the Monitor: "Waycheck ALERT: {traveller} has not confirmed arrival at {destination}. Expected {HH:MM}. Please call {traveller phone}."
+- Degraded Mode to the Traveller, fixed by `SPEC.md` Reliability 4: "Waycheck monitoring is interrupted. Your Monitor has been told. Call {monitor phone} if you need help."
 
 Times in texts use the Company time zone in 24-hour form.
+
+## Watchdog
+
+`src/watchdog.ts` runs `runWatchdogCycle` every `WATCHDOG_INTERVAL_SEC`. One cycle:
+
+1. A trivial query must reach Postgres. If it does not, nothing can be recorded or sent, and the dead-man URL is deliberately left unpinged so the outside witness raises the alarm.
+2. The `worker` heartbeat must be newer than `HEARTBEAT_STALE_SEC`.
+3. No pg-boss job may be past its `start_after` by more than `JOB_OVERDUE_GRACE_MIN`. This reads `pgboss.job` directly: a Watchdog that asked the queue whether the queue was working would believe a stalled queue.
+
+`src/server/domain/health.ts` turns those three measurements into a verdict, as a
+pure function, so every branch is a unit test rather than a staged outage.
+
+Unhealthy opens an `outage` row and texts the Traveller and the Monitor of every
+Journey underway. Healthy closes any open row, texts both again, and pings the
+dead-man URL. The dedupe key carries the outage id, so a long outage announces
+itself once however many cycles run, and a second outage is a second
+announcement.
+
+The Watchdog never uses pg-boss and never uses the outbox: both are what it is
+watching. It writes its `message_log` row and sends in one step
+(`src/server/watchdog/send-direct.ts`), the row goes in before the send so a
+Watchdog that dies mid-send still leaves a record, and the sweep skips these
+purposes so the worker cannot re-send a Degraded Mode text after recovery.
+
+While an outage is open, START is refused (`SPEC.md` Reliability 8). The Journey
+stays `ready`, so START works as soon as monitoring is back.
 
 ## Config and constants
 
@@ -225,28 +287,50 @@ Times in texts use the Company time zone in 24-hour form.
 
 | Constant | Default | Env override |
 |---|---|---|
-| `CHECKIN_REPLY_WINDOW_MIN` | 10 | yes |
-| `ARRIVAL_ALERT_WAIT_MIN` | 30 | yes |
+| `CHECKIN_REPLY_WINDOW_MIN` | 15 | yes |
+| `ARRIVAL_ALERT_WAIT_MIN` | 45 | yes |
 | `DECLARATION_IDLE_MIN` | 30 | yes |
 | `READY_EXPIRY_MIN` | 60 | yes |
 | `MAX_BAD_INPUT` | 3 | no |
 | `MAX_SEND_ATTEMPTS` | 5 | no |
+| `SEND_CLAIM_TIMEOUT_MIN` | 5 | yes |
 | `MAX_JOURNEY_HOURS` | 14 | no |
 | `DEPARTURE_PAST_TOLERANCE_MIN` | 15 | no |
 | `DEV_TOOLS_ENABLED` | false | yes. Startup throws if true when `NODE_ENV=production` |
+| `WORKER_HEARTBEAT_SEC` | 30 | yes |
+| `HEARTBEAT_STALE_SEC` | 90 | yes. Three missed beats, not one |
+| `WATCHDOG_INTERVAL_SEC` | 60 | yes |
+| `JOB_OVERDUE_GRACE_MIN` | 5 | yes |
+| `VOICE_REPLY_WINDOW_MIN` | 10 | yes. T2, the keypress window on the Voice Confirmation |
+| `DEADMAN_URL` | unset | yes. The Watchdog warns at startup when it is unset |
+| `SMS_PROVIDER` | `fake` | yes. `twilio` also requires the three below |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | unset | yes |
+| `PUBLIC_BASE_URL` | unset | yes. Required for `twilio`: Twilio signs the URL it calls |
+| `TWILIO_STATUS_CALLBACK_URL` | unset | yes. Without it a send never reaches `delivered` |
+| `DELIVERY_WAIT_MIN` | 5 | yes. The delivery wait D in `SPEC.md` Reliability 1 |
+| `SMTP_HOST` | unset | yes. Unset means `LogMailer`: email is written at `warn`, not sent |
+| `SMTP_PORT` | 1025 | yes |
+| `SMTP_SECURE` | false | yes |
+| `SMTP_USER`, `SMTP_PASSWORD` | unset | yes. Omitted together for Mailpit, which needs no login |
+| `MAIL_FROM` | `waycheck@localhost` | yes |
+| `OPERATOR_EMAIL` | unset | yes. Where an Undelivered Alert goes. Unset is logged as an error, never silent |
 
 ## Errors and logging
 
 - Throw typed errors (`InvalidTransitionError`, `ValidationError`). Never return `null` to mean failure.
 - A job that cannot finish throws. pg-boss retries it and records the failure.
 - Log with structured fields: `journeyId`, `checkInId`, `messageId`. Never log message bodies from Travellers at info level, and mask phone numbers.
-- Health: `GET /api/health` returns 200 only if a trivial database query succeeds, and reports the age of the newest job heartbeat once the Watchdog issue adds one.
+- Health: `GET /api/health` returns 200 only if a trivial database query succeeds, and reports `heartbeatAgeSec` (null when the worker has never beaten) plus `heartbeatFresh` against `HEARTBEAT_STALE_SEC`. The endpoint reports; the Watchdog decides what to do about it.
 
 ## Known gaps in the slice
 
 These are accepted only because the slice is test-only. Each has a child issue.
 
-- Nobody is told if a Monitor alert fails after `MAX_SEND_ATTEMPTS` beyond an error log and a `failed` row. (Undelivered Alert, Fallbacks.)
-- If the worker is down, no timers fire and nobody knows. (Watchdog.)
+- The escalation in `SPEC.md` Reliability 2 has no Fallback step. An unconfirmed alert is retried once by SMS, then placed as a voice call, then raises the Undelivered Alert. The next Fallback person belongs between the call and the alert; no Fallback list exists, so `nextEscalation` names that rung and the handler ends the ladder rather than pretending a person was tried. (Fallbacks.)
+- Nothing manages the Fallback list. The `fallback` table and the ladder work, but rows are created by hand or by `pnpm seed`; adding or reordering a Fallback needs the Settings page. (Console with Better Auth.)
+- An Approver has no alerts yet, so `SPEC.md` Reliability 2's "Monitor **or Approver** alert" is half built. (Risk Score and Approval.)
+- The Undelivered Alert emails the operator only. `SPEC.md` wants every Admin as well, and an Admin has no identity until Better Auth. It is also not shown anywhere, because the Live Board does not exist. (Console with Better Auth and Live Board.)
+- Degraded Mode texts the Traveller and the Monitor, not the Admins: no Admin identity exists until Better Auth lands, and `SPEC.md` Reliability 4 wants all three. (Console with Better Auth.)
+- The hourly per-Company messaging health check in `SPEC.md` Reliability 8 is not built, because it needs Twilio credentials to test. START fails closed on an open outage only. (Twilio gateway.)
 - A flagged Journey stays `underway` until the Traveller replies. The Monitor cannot close it. (Console.)
 - No voice call. (Voice Confirmation.)

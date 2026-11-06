@@ -1,16 +1,19 @@
 # Local development infrastructure. Web and worker run with pnpm in development.
 # Production uses a separate docker-compose.prod.yml (added with the Dockerfile).
 # Passwords here are throwaway development values. Every port binds to 127.0.0.1 only.
-# Pin image tags to exact versions when scaffolding; do not leave "latest" in place.
+# Image tags are pinned to exact patch versions. A floating major such as
+# "postgres:16" is not acceptable: it silently changes under a rebuild.
 
 services:
   db:
-    image: postgres:16
+    image: postgres:16.15-alpine
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: waycheck
       POSTGRES_DB: waycheck
-    ports: ["127.0.0.1:5432:5432"]
+    # 5434 on the host, not 5432: a developer machine often already runs a
+    # Postgres on the default port, and a clash there stops the whole stack.
+    ports: ["127.0.0.1:5434:5432"]
     volumes: ["db-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U waycheck"]
@@ -18,7 +21,7 @@ services:
       retries: 10
 
   db-test:
-    image: postgres:16
+    image: postgres:16.15-alpine
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: waycheck
@@ -33,7 +36,7 @@ services:
   # --- Development tools. Off by default. Start with: docker compose --profile dev-tools up -d ---
   mailpit:
     profiles: ["dev-tools"]
-    image: axllent/mailpit
+    image: axllent/mailpit:v1.33.0
     ports:
       - "127.0.0.1:1025:1025"   # SMTP, the app sends here
       - "127.0.0.1:8025:8025"   # web inbox
@@ -44,7 +47,7 @@ services:
   # Start with: docker compose --profile tunnel up -d tunnel
   tunnel:
     profiles: ["tunnel"]
-    image: cloudflare/cloudflared
+    image: cloudflare/cloudflared:2026.10.7
     command: tunnel --no-autoupdate --url http://host.docker.internal:3000
     extra_hosts: ["host.docker.internal:host-gateway"]
 

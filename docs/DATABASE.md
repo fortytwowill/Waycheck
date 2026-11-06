@@ -92,6 +92,7 @@ CREATE TABLE check_in (
   due_at          timestamptz NOT NULL,
   state           check_in_state NOT NULL DEFAULT 'scheduled',
   reprompted      boolean NOT NULL DEFAULT false,     -- one re-prompt per Check-in
+  voice_called_at timestamptz,                        -- the Voice Confirmation claim; a flag, not a state
   prompt_sent_at  timestamptz,
   replied_at      timestamptz,
   flag_alerted_at timestamptz,
@@ -125,6 +126,63 @@ Inbound dedupe: inserting an inbound row with an existing `provider_sid` violate
 
 Outbound idempotency: the dedupe key is `<purpose>:<entity id>[:<seq>]`, for example `checkin_prompt:<check_in id>` or `monitor_alert_missed_checkin:<check_in id>`. Inserting the same key twice is a no-op.
 
+### fallback
+
+A Company's ordered list of people to try when the Monitor does not respond
+(`GLOSSARY.md`, "Fallback"). Added by the Fallbacks child issue.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `company_id` | uuid NOT NULL → `company` | restrict on delete |
+| `person_id` | uuid NOT NULL → `person` | restrict on delete |
+| `position` | integer NOT NULL | 1-based. The Journey's own Monitor is position 0 and has no row here |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+Constraints: `unique (company_id, position)`, `unique (company_id, person_id)`
+and `check (position > 0)`. A repeated position or a person listed twice would
+silently shorten the ladder.
+
+Positions need **not** be contiguous. The escalation reads a position directly
+rather than walking the list, so a Fallback added or removed mid-escalation
+cannot change which person an in-flight ladder meant; a gap ends the ladder with
+an Undelivered Alert and an error log rather than skipping to the next person.
+
+### heartbeat
+
+Written by a long-running process on a timer, read by the Watchdog. Added by the
+Watchdog child issue.
+
+| Column | Type | Notes |
+|---|---|---|
+| `process` | text PK | `worker` today. A second replica writes its own row under its own name |
+| `beat_at` | timestamptz NOT NULL | the last beat, every `WORKER_HEARTBEAT_SEC` |
+| `updated_at` | timestamptz NOT NULL | |
+
+The beat is written on a plain timer, never as a job. A job would prove only
+that the queue runs jobs, and the point of the beat is that this process wrote
+it, so its absence means this process is gone.
+
+### outage
+
+A period in Degraded Mode: both the current state and the record afterwards.
+Added by the Watchdog child issue.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `started_at` | timestamptz NOT NULL | when the Watchdog first found the system unhealthy |
+| `ended_at` | timestamptz NULL | null while the outage is open |
+| `reasons` | text NOT NULL | the failing checks, comma-separated, from `src/server/domain/health.ts` |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+Indexes:
+
+- `outage_one_open`: `CREATE UNIQUE INDEX ... ON outage ((ended_at is null)) WHERE ended_at is null`. At most one open outage. The indexed value is the expression, not the column, because Postgres treats two NULLs as distinct and a unique index on `ended_at` itself would admit a second open row.
+
+An open row is what refuses a START (`SPEC.md` Reliability 8). A closed row is
+the outage period that Reliability 5 and the Reports need.
+
 ## Seed data
 
 `pnpm seed` is idempotent (upsert on the unique keys) and creates:
@@ -134,8 +192,9 @@ Outbound idempotency: the dedupe key is `<purpose>:<entity id>[:<seq>]`, for exa
 | Company | name "Test Co", time zone `America/Edmonton`, sms number `+14035550100` |
 | Monitor | "Morgan Monitor", `+14035550102`, consent `granted` |
 | Traveller | "Taylor Traveller", `+14035550101`, consent `granted` |
+| Fallback | "Frankie Fallback", `+14035550103`, consent `granted`, `fallback.position` 1. The only way to populate the list until the Settings page lands |
 
-These are fictional numbers. Running the seed twice leaves exactly one Company, one Monitor and one Traveller.
+These are fictional numbers. Running the seed twice leaves exactly one Company, three people and one Fallback row.
 
 ## Job storage
 

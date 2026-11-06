@@ -19,7 +19,7 @@ New scripts: `pnpm dev:tools` runs `docker compose --profile dev-tools up -d`. `
 
 1. **Compose profile.** Tool containers sit behind the `dev-tools` and `tunnel` profiles. A plain `docker compose up` never starts them.
 2. **Environment flag.** `DEV_TOOLS_ENABLED` defaults to `false`. `config.ts` throws at startup if `NODE_ENV=production` and the flag is `true`. In-app dev code checks the flag through one function, `assertDevTools()`.
-3. **Code isolation.** All dev-only code lives in `src/dev/`, `app/dev/` and `app/api/dev/`. Nothing else imports from `src/dev`. An eslint `no-restricted-imports` rule enforces that. Retiring the tools means deleting those folders and the compose profiles, with no other edit.
+3. **Code isolation.** All dev-only code lives in `src/dev/`, `app/dev/` and `app/api/dev/`. Nothing else imports from `src/dev`. An eslint `import/no-restricted-paths` zone enforces that. (`no-restricted-imports` is already configured for the same files to ban `twilio` and `pg-boss`, and flat config replaces a rule's options rather than merging them, so a second block naming it would silently drop those bans.) Retiring the tools means deleting those folders and the compose profiles, with no other edit.
 
 ## Dev console
 
@@ -53,7 +53,7 @@ interface Mailer {
 }
 ```
 
-In development the SMTP implementation points at Mailpit. In production it points at the real provider through the same four settings. Mailpit needs no credentials. Production SMTP credentials are secrets and come from the environment.
+In development the SMTP implementation points at Mailpit. In production it points at Resend's SMTP endpoint through the same four settings, by `docs/adr/0009-resend-over-smtp-for-email.md`. Mailpit needs no credentials. Production SMTP credentials are secrets and come from the environment.
 
 ## Hygiene
 

@@ -40,7 +40,7 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 | Area | What | Layer |
 |---|---|---|
 | `phone` | E.164 normalising, rejects junk | unit |
-| `parse-time` | `14:30` in `America/Edmonton`, rejects `25:00`, `3pm`, past time, midnight crossing | unit |
+| `parse-time` | accepts `14:30`, `1430`, `3pm`, `3 pm`, `3:00 pm` in `America/Edmonton`; rejects `25:00`, bare `3`, three-digit `930`, a departure more than `DEPARTURE_PAST_TOLERANCE_MIN` past, an arrival before departure, a duration over `MAX_JOURNEY_HOURS`; measures duration in real time across a daylight-saving change | unit |
 | `reply` | classes in the table, emoji, punctuation, lower case | unit |
 | `schedule` | 90 min, 2 h, 3 h, 6 h, 7 h examples from `BACKEND.md` | unit |
 | `transitions` | every allowed edge works, every other edge throws | unit |
@@ -54,3 +54,18 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 | full Journey | `JOURNEY` to `ARRIVED` through the simulator | end to end |
 | dev tools guard | startup throws when `NODE_ENV=production` and `DEV_TOOLS_ENABLED=true`; `assertDevTools()` fails for a non-local host; dev routes return 404 when the flag is false | integration |
 | dev isolation | the lint rule fails a file outside `src/dev` that imports from it | lint check |
+| `health` | the three checks, each healthy and unhealthy; a beat exactly at the threshold is fresh, one millisecond past it is stale; a future beat is fresh, not skew to alert on | unit |
+| Watchdog | a stale beat opens one outage and texts the Traveller and the Monitor once; a second cycle re-sends nothing; recovery closes the outage and texts both; a second outage announces itself; the dead-man URL is pinged only when healthy; a failed send leaves a `failed` row while the other recipient is still told; a sent-but-unrecorded text is not marked `failed`; the sweep never adopts a Watchdog row; START is refused while an outage is open and works once it closes | integration |
+
+| `delivery` | every Twilio **message** status and every **call** status maps to one of `sent`, `delivered`, `undelivered`, `failed`; neither table reads the other's values; an unknown status returns undefined rather than guessing; the terminal set is exactly those three | unit |
+| Twilio webhooks | both answer 404 on a `fake` deployment; an unsigned request, a signature over different fields, and a signature over a different URL are all refused and change nothing; a signed text declares a Journey through `handleInbound`; a redelivered text is processed once; a receipt records delivered, undelivered with the error code, is ignored for an unknown status, and never moves a terminal row; a call receipt is mapped with the call table, so a completed call is delivered and an unanswered one is undelivered | integration |
+
+| Voice Confirmation | T1 places the call and does not alert the Monitor; one call however many times the job runs; T2 flags and alerts; pressing 1 confirms through the shared path; another key or none confirms nothing; an unsigned request to either voice route is refused; a keypress on an already answered Check-in invents nothing | integration |
+| Undelivered Alert | a confirmation is armed for an alert and for a Check-in prompt but not for other texts; an undelivered Check-in prompt brings the Voice Confirmation forward and never climbs the alert ladder; a `delivered` receipt stops the escalation; silence marks the row `undelivered` and retries once; an unconfirmed retry switches to a voice call that goes out through `placeCall`; an unconfirmed call tries the next Fallback, who gets the same three channels; only an exhausted list emails the operator; an emptied list ends the ladder and a gap in the positions ends it with an error rather than skipping a person and logs an error; no operator address still logs both errors; a confirm job runs twice without escalating twice; a missing row throws | integration |
+
+| `voice` | the ladder read from a dedupe key, including a Fallback rung, a row with no key, and a key that must not nest one Fallback inside another; the script URL built from `PUBLIC_BASE_URL`; all five XML characters escaped; the alert spoken twice |  unit |
+
+A test that reads the job queue's depth must call `clearJobQueue` in its
+`beforeEach`. The Waycheck tables are truncated between cases but pg-boss's are
+not, so jobs left by the durability and end-to-end tests otherwise read as a
+stalled worker.
