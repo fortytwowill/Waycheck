@@ -35,7 +35,7 @@ import {
  *     not cover T1 or T2, which are tests/integration/checkin.test.ts
  */
 
-const NOW = new Date('2026-11-06T17:00:00.000Z');
+const NOW = new Date('2026-07-15T16:00:00.000Z');
 const AUTH_TOKEN = 'test-auth-token-not-a-real-one';
 const BASE_URL = 'https://waycheck.example.com';
 

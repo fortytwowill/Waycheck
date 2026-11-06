@@ -8,25 +8,25 @@ const ZONE = 'America/Edmonton';
  * answers in Company local time, and the bug this file exists to catch is
  * local-time arithmetic that happens to work in UTC.
  *
- * 2026-11-06 is after the 2026-11-01 DST change, so Edmonton is MST (UTC-7).
+ * 2026-07-15 is after the 2026-11-01 DST change, so Edmonton is MST (UTC-7).
  */
 describe('parseTime', () => {
-  const now = new Date('2026-11-06T17:00:00.000Z'); // 10:00 MST
+  const now = new Date('2026-07-15T16:00:00.000Z'); // 10:00 MST
 
   // protects: amendment 2. A driver who texts "3pm" has their Journey declared
   //           instead of burning one of MAX_BAD_INPUT strikes
   // fails_when: only HH:MM parses, so three natural answers cancel the Journey
   // no_claim: says nothing about which wording the question uses
   it.each([
-    ['14:30', '2026-11-06T21:30:00.000Z'],
-    ['1430', '2026-11-06T21:30:00.000Z'],
-    ['3pm', '2026-11-06T22:00:00.000Z'],
-    ['3 pm', '2026-11-06T22:00:00.000Z'],
-    ['3:00 pm', '2026-11-06T22:00:00.000Z'],
-    ['3:00pm', '2026-11-06T22:00:00.000Z'],
-    ['3PM', '2026-11-06T22:00:00.000Z'],
-    ['2:30 PM', '2026-11-06T21:30:00.000Z'],
-    ['  14:30  ', '2026-11-06T21:30:00.000Z'],
+    ['14:30', '2026-07-15T20:30:00.000Z'],
+    ['1430', '2026-07-15T20:30:00.000Z'],
+    ['3pm', '2026-07-15T21:00:00.000Z'],
+    ['3 pm', '2026-07-15T21:00:00.000Z'],
+    ['3:00 pm', '2026-07-15T21:00:00.000Z'],
+    ['3:00pm', '2026-07-15T21:00:00.000Z'],
+    ['3PM', '2026-07-15T21:00:00.000Z'],
+    ['2:30 PM', '2026-07-15T20:30:00.000Z'],
+    ['  14:30  ', '2026-07-15T20:30:00.000Z'],
   ])('accepts %s as a departure', (input, expected) => {
     const result = parseTime(input, { now, zone: ZONE, kind: 'departure' });
 
@@ -39,11 +39,11 @@ describe('parseTime', () => {
   // fails_when: the digit-only branch accepts any run of digits
   // no_claim: does not accept five or more digits
   it('accepts a four-digit time but not a three-digit one', () => {
-    const early = new Date('2026-11-06T15:00:00.000Z'); // 08:00 MST
+    const early = new Date('2026-07-15T14:00:00.000Z'); // 08:00 MST
 
     const four = parseTime('0930', { now: early, zone: ZONE, kind: 'departure' });
     expect(four.ok).toBe(true);
-    expect(four.ok && four.value.toISOString()).toBe('2026-11-06T16:30:00.000Z');
+    expect(four.ok && four.value.toISOString()).toBe('2026-07-15T15:30:00.000Z');
 
     expect(parseTime('930', { now: early, zone: ZONE, kind: 'departure' }).ok).toBe(false);
   });
@@ -86,7 +86,7 @@ describe('parseTime', () => {
   //           an overnight Journey the slice cannot monitor
   // no_claim: does not cover a Daylight Window, which is a later issue
   it('rejects an arrival that would fall before its departure', () => {
-    const late = new Date('2026-11-06T05:00:00.000Z'); // 22:00 MST on Nov 5
+    const late = new Date('2026-07-15T04:00:00.000Z'); // 22:00 MST on Nov 5
     const departure = parseTime('23:00', { now: late, zone: ZONE, kind: 'departure' });
     expect(departure.ok).toBe(true);
 
@@ -105,7 +105,7 @@ describe('parseTime', () => {
   // fails_when: the duration cap is missing or compares the wrong pair
   // no_claim: does not test the boundary at exactly 14 hours
   it('rejects a duration over MAX_JOURNEY_HOURS', () => {
-    const early = new Date('2026-11-06T12:00:00.000Z'); // 05:00 MST
+    const early = new Date('2026-07-15T11:00:00.000Z'); // 05:00 MST
     const departure = parseTime('06:00', { now: early, zone: ZONE, kind: 'departure' });
     expect(departure.ok).toBe(true);
 
@@ -120,16 +120,21 @@ describe('parseTime', () => {
   });
 
   // protects: the duration cap measures real elapsed time, not wall-clock
-  //           subtraction. On 2026-11-01 Edmonton puts the clock back an hour,
-  //           so 00:30 to 03:00 is three and a half hours, not two and a half
+  //           subtraction. On 2026-03-08 Edmonton puts the clock forward an
+  //           hour, so 00:30 to 03:00 is an hour and a half, not two and a half
   // fails_when: duration is computed by subtracting local hour fields, which
-  //           under-counts across a fall-back and over-counts across a spring-forward
-  // no_claim: does not resolve the ambiguous repeated hour itself
+  //           over-counts across a spring-forward and under-counts across a fall-back
+  // no_claim: does not cover the fall-back direction. The autumn transition is
+  //           deliberately not used: tzdata 2026e puts Alberta on permanent
+  //           daylight time, so there is no autumn transition after 2026 to
+  //           test against, while the spring one exists under both releases.
+  //           See docs/TESTING.md, "the tests pin a stale time-zone rule"
   it('measures duration across a DST change in real time', () => {
-    const dstDay = new Date('2026-11-01T06:00:00.000Z'); // 00:00 MDT
+    const dstDay = new Date('2026-03-08T07:00:00.000Z'); // 00:00 MST
     const departure = parseTime('00:30', { now: dstDay, zone: ZONE, kind: 'departure' });
     expect(departure.ok).toBe(true);
-    expect(departure.ok && departure.value.toISOString()).toBe('2026-11-01T06:30:00.000Z');
+    // 00:30 is still MST, so UTC-7.
+    expect(departure.ok && departure.value.toISOString()).toBe('2026-03-08T07:30:00.000Z');
 
     const arrival = parseTime('03:00', {
       now: dstDay,
@@ -139,8 +144,9 @@ describe('parseTime', () => {
     });
 
     expect(arrival.ok).toBe(true);
-    // 03:00 is MST by then, so the instant is 10:00Z: three and a half hours later.
-    expect(arrival.ok && arrival.value.toISOString()).toBe('2026-11-01T10:00:00.000Z');
+    // 03:00 is MDT by then, so the instant is 09:00Z: an hour and a half later,
+    // though the local hour fields differ by two and a half.
+    expect(arrival.ok && arrival.value.toISOString()).toBe('2026-03-08T09:00:00.000Z');
   });
 
   // protects: an arrival needs its departure to be checked against. Calling it
@@ -166,6 +172,6 @@ describe('parseTime', () => {
     });
 
     expect(arrival.ok).toBe(true);
-    expect(arrival.ok && arrival.value.toISOString()).toBe('2026-11-07T01:00:00.000Z');
+    expect(arrival.ok && arrival.value.toISOString()).toBe('2026-07-16T00:00:00.000Z');
   });
 });

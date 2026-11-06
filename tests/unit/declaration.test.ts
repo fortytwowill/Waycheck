@@ -16,7 +16,7 @@ import type { DeclaredSoFar } from '@/server/domain/declaration';
 
 const ZONE = 'America/Edmonton';
 // 10:00 MST. November is past the daylight-saving change, so the offset is -7.
-const NOW = new Date('2026-11-06T17:00:00.000Z');
+const NOW = new Date('2026-07-15T16:00:00.000Z');
 
 function ctx(declared: DeclaredSoFar = {}) {
   return { now: NOW, zone: ZONE, declared };
@@ -75,7 +75,7 @@ describe('departure', () => {
   it('accepts a lenient time and stores an instant', () => {
     const outcome = answerStep('departure', '3pm', ctx({ startPoint: 'A', destination: 'B' }));
     if (outcome.kind !== 'accepted') throw new Error('expected accepted');
-    expect(outcome.declared.departure?.toISOString()).toBe('2026-11-06T22:00:00.000Z');
+    expect(outcome.declared.departure?.toISOString()).toBe('2026-07-15T21:00:00.000Z');
     expect(outcome.nextStep).toBe('arrival');
   });
 
@@ -97,13 +97,13 @@ describe('arrival', () => {
   const declared: DeclaredSoFar = {
     startPoint: 'Calgary',
     destination: 'Red Deer',
-    departure: new Date('2026-11-06T21:30:00.000Z'),
+    departure: new Date('2026-07-15T20:30:00.000Z'),
   };
 
   it('accepts a later time and moves to the last question', () => {
     const outcome = answerStep('arrival', '18:00', ctx(declared));
     if (outcome.kind !== 'accepted') throw new Error('expected accepted');
-    expect(outcome.declared.arrival?.toISOString()).toBe('2026-11-07T01:00:00.000Z');
+    expect(outcome.declared.arrival?.toISOString()).toBe('2026-07-16T00:00:00.000Z');
     expect(outcome.nextStep).toBe('hands_free');
   });
 
@@ -112,7 +112,7 @@ describe('arrival', () => {
   });
 
   it('refuses a Journey longer than the maximum', () => {
-    const early: DeclaredSoFar = { ...declared, departure: new Date('2026-11-06T13:00:00.000Z') };
+    const early: DeclaredSoFar = { ...declared, departure: new Date('2026-07-15T12:00:00.000Z') };
     // 06:00 MST to 23:00 MST is 17 hours.
     const outcome = answerStep('arrival', '23:00', { now: NOW, zone: ZONE, declared: early });
     expect(outcome.kind).toBe('invalid');
@@ -129,8 +129,8 @@ describe('hands_free', () => {
   const declared: DeclaredSoFar = {
     startPoint: 'Calgary',
     destination: 'Red Deer',
-    departure: new Date('2026-11-06T21:30:00.000Z'),
-    arrival: new Date('2026-11-07T01:00:00.000Z'),
+    departure: new Date('2026-07-15T20:30:00.000Z'),
+    arrival: new Date('2026-07-16T00:00:00.000Z'),
   };
 
   it('completes the declaration on YES', () => {

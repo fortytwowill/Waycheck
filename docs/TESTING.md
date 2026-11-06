@@ -65,10 +65,12 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 
 | `voice` | the ladder read from a dedupe key, including a Fallback rung, a row with no key, and a key that must not nest one Fallback inside another; the script URL built from `PUBLIC_BASE_URL`; all five XML characters escaped; the alert spoken twice |  unit |
 
-## Known hazard: the tests pin a stale time-zone rule
+## Time fixtures must not depend on a time-zone rule
 
-**CI is red for this reason and the code is not at fault.** Found 2026-11-06 on
-the first CI run.
+**Fixed 2026-11-06, the day the first CI run found it.** The fixtures now sit on
+dates both tzdata releases agree on, and the suite passes under either. The
+hazard it exposed in the product is real and is still unmitigated; it is
+described at the end of this section.
 
 Every test that hardcodes a UTC instant for an Edmonton wall time, or the
 reverse, bakes in that zone's daylight-saving rules as they stood when the test
@@ -83,16 +85,25 @@ The offset therefore depends on the tzdata bundled with the running Node:
 | 22.23.4 (CI) | 2026e | `20:30Z` (UTC-6, permanent MDT) |
 | 26.5.0 (this machine) | 2026a | `21:30Z` (UTC-7, MST) |
 
-`parse-time.ts` is correct: it reads the offset from `Intl` rather than assuming
-one, which is exactly why it follows the law change. The fixtures are what is
-wrong, and the fixture date `2026-11-06` is the worst possible choice because it
-sits on the far side of the change.
+`parse-time.ts` was correct throughout: it reads the offset from `Intl` rather
+than assuming one, which is exactly why it followed the law change. The fixtures
+were wrong, and `2026-11-06` was the worst possible fixture date because it sat
+just on the far side of the change.
 
-The fix, not yet done: move the fixture instants to a date both tzdata versions
-agree on, and assert the **wall clock** rather than the UTC instant wherever the
-test is really about what a Traveller typed and what a text says. A test that
-says "the Traveller asked for 14:30 and the text reads 14:30" holds under any
-tzdata; one that says "14:30 is `21:30Z`" is a snapshot of Alberta's statute.
+**The rule for new tests.** Every fixture instant now sits in mid-July 2026,
+where both releases read UTC-6, and the shared constants are
+`2026-07-15T16:00:00.000Z` (10:00 Edmonton) and the times derived from it. Do
+not place a fixture after October 2026: the two releases disagree there, and a
+test that passes here will fail in CI.
+
+A test about a DST transition must use the **spring-forward**, 2026-03-08, which
+both releases still have. There is deliberately no fall-back case: tzdata 2026e
+removes the autumn transition entirely, so no date exists that both releases
+agree has one. `tests/unit/parse-time.test.ts` says so where it matters.
+
+Verified by reading the offsets for every new fixture instant out of `Intl` on
+Node 26 (tzdata 2026a) and on Node 22 in a container (tzdata 2026e): identical,
+including both sides of the spring-forward.
 
 **The product hazard this exposes is worth more than the test failure.** `web`,
 `worker` and `watchdog` each read the offset from their own process's tzdata, so

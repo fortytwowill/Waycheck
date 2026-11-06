@@ -24,7 +24,7 @@ import {
  *     does not prove the declaration flow itself; that is declaration.test.ts
  */
 
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 
 let harness: Harness;
 let fixture: Fixture;

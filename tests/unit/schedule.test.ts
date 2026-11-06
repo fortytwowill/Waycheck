@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkInDueTimes } from '@/server/domain/schedule';
 
-const START = new Date('2026-11-06T21:30:00.000Z');
+const START = new Date('2026-07-15T20:30:00.000Z');
 
 /** Minutes after START, for readable expectations. */
 function at(minutes: number): string {

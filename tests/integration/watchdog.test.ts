@@ -40,7 +40,7 @@ import {
  */
 
 /** 10:00 in America/Edmonton, the fixture Company's time zone. */
-const NOW = new Date('2026-11-06T17:00:00.000Z');
+const NOW = new Date('2026-07-15T16:00:00.000Z');
 const DEADMAN_URL = 'https://deadman.example/ping';
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;

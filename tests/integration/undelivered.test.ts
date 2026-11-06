@@ -38,7 +38,7 @@ import {
  *     between the retry and the Undelivered Alert: both are later child issues
  */
 
-const NOW = new Date('2026-11-06T17:00:00.000Z');
+const NOW = new Date('2026-07-15T16:00:00.000Z');
 const OPERATOR = 'ops@waycheck.example.com';
 
 let harness: Harness;

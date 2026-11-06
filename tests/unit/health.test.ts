@@ -11,7 +11,7 @@ import { assessHealth, formatReasons, type HealthInput } from '@/server/domain/h
  * it texts every Traveller that nobody is watching them.
  */
 
-const NOW = new Date('2026-11-06T17:00:00.000Z');
+const NOW = new Date('2026-07-15T16:00:00.000Z');
 const STALE_AFTER_SEC = 90;
 
 function input(overrides: Partial<HealthInput> = {}): HealthInput {

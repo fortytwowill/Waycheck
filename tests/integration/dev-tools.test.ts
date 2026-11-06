@@ -25,7 +25,7 @@ import { createHarness, seedFixture, truncateAll, testDbUrl, type Fixture, type 
  *     proves nothing about the compose profiles, which are checked by inspection
  */
 
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 
 /** A host header a real browser on the developer's machine would send. */
 const LOCAL_HOST = 'localhost:3000';

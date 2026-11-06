@@ -40,9 +40,9 @@ import {
  */
 
 /** 10:00 in America/Edmonton, the Company time zone in the fixture. */
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 /** 14:30 in Edmonton: the declared departure, and when the Traveller texts START. */
-const DEPARTURE = new Date('2026-11-06T21:30:00.000Z');
+const DEPARTURE = new Date('2026-07-15T20:30:00.000Z');
 const MS_PER_MINUTE = 60_000;
 
 let harness: Harness;

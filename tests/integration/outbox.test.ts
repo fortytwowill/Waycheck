@@ -22,7 +22,7 @@ import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } f
  *     recorded, and pg-boss itself is proven by the durability test
  */
 
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 
 let harness: Harness;
 let fixture: Fixture;

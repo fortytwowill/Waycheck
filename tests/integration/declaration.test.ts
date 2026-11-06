@@ -29,10 +29,10 @@ import {
  *     Check-ins or Arrival
  */
 
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 /** 14:30 and 18:00 in America/Edmonton on the day of START. */
-const DEPARTURE_UTC = '2026-11-06T21:30:00.000Z';
-const ARRIVAL_UTC = '2026-11-07T01:00:00.000Z';
+const DEPARTURE_UTC = '2026-07-15T20:30:00.000Z';
+const ARRIVAL_UTC = '2026-07-16T00:00:00.000Z';
 
 let harness: Harness;
 let fixture: Fixture;

@@ -32,7 +32,7 @@ const ZONE = 'America/Edmonton';
 describe('fixed wording from docs/BACKEND.md', () => {
   it('start confirmation matches the required wording', () => {
     const body = startConfirmation({
-      checkInTimes: [new Date('2026-11-06T22:00:00.000Z'), new Date('2026-11-06T23:00:00.000Z')],
+      checkInTimes: [new Date('2026-07-15T21:00:00.000Z'), new Date('2026-07-15T22:00:00.000Z')],
       monitorName: 'Morgan Monitor',
       monitorPhone: '+14035550102',
       zone: ZONE,
@@ -63,7 +63,7 @@ describe('fixed wording from docs/BACKEND.md', () => {
       sequence: 1,
       startPoint: 'Calgary',
       destination: 'Red Deer',
-      dueAt: new Date('2026-11-06T22:00:00.000Z'),
+      dueAt: new Date('2026-07-15T21:00:00.000Z'),
       zone: ZONE,
     });
 
@@ -78,7 +78,7 @@ describe('fixed wording from docs/BACKEND.md', () => {
       travellerName: 'Taylor Traveller',
       travellerPhone: '+14035550101',
       destination: 'Red Deer',
-      expectedAt: new Date('2026-11-07T01:00:00.000Z'),
+      expectedAt: new Date('2026-07-16T00:00:00.000Z'),
       zone: ZONE,
     });
 
@@ -100,7 +100,7 @@ describe('times in texts', () => {
 
   it('pads a single-digit hour to two digits', () => {
     const body = startConfirmation({
-      checkInTimes: [new Date('2026-11-06T16:05:00.000Z')],
+      checkInTimes: [new Date('2026-07-15T15:05:00.000Z')],
       monitorName: 'M',
       monitorPhone: '+14035550102',
       zone: ZONE,
@@ -113,7 +113,7 @@ describe('times in texts', () => {
       travellerName: 'T',
       travellerPhone: '+14035550101',
       destination: 'D',
-      expectedAt: new Date('2026-11-06T22:00:00.000Z'),
+      expectedAt: new Date('2026-07-15T21:00:00.000Z'),
       zone: ZONE,
     });
   }
@@ -152,8 +152,8 @@ describe('declaration copy', () => {
     const body = declarationSummary({
       startPoint: 'Calgary',
       destination: 'Red Deer',
-      departure: new Date('2026-11-06T21:30:00.000Z'),
-      arrival: new Date('2026-11-07T01:00:00.000Z'),
+      departure: new Date('2026-07-15T20:30:00.000Z'),
+      arrival: new Date('2026-07-16T00:00:00.000Z'),
       zone: ZONE,
     });
 

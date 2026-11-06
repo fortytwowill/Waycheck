@@ -26,7 +26,7 @@ import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } f
  */
 
 /** 10:00 in America/Edmonton, the Company time zone in the fixture. */
-const START = new Date('2026-11-06T17:00:00.000Z');
+const START = new Date('2026-07-15T16:00:00.000Z');
 const MS_PER_MINUTE = 60_000;
 const DURATION_MIN = 180;
 /** Minutes between the declared departure and the actual START. */
