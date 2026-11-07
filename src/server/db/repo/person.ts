@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, notExists } from 'drizzle-orm';
 
 import type { Executor } from '../client';
 import { company, fallback, person, type Company, type Person } from '../schema';
@@ -61,7 +61,18 @@ export async function findSoleMonitor(exec: Executor, companyId: string): Promis
   const rows = await exec
     .select()
     .from(person)
-    .where(and(eq(person.companyId, companyId), eq(person.role, 'monitor')));
+    .where(
+      and(
+        eq(person.companyId, companyId),
+        eq(person.role, 'monitor'),
+        // A Fallback holds the monitor role plus a row in the fallback list
+        // (GLOSSARY.md). They are not the Monitor, and every Company with a
+        // configured Fallback has one of them.
+        notExists(
+          exec.select({ one: fallback.id }).from(fallback).where(eq(fallback.personId, person.id)),
+        ),
+      ),
+    );
 
   const [monitor] = rows;
   if (rows.length !== 1 || !monitor) {

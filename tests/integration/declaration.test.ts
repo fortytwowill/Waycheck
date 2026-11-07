@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { MAX_BAD_INPUT } from '@/server/config';
-import { journey, messageLog, type Journey, type MessageLog } from '@/server/db/schema';
+import { fallback, journey, messageLog, person, type Journey, type MessageLog } from '@/server/db/schema';
 import { declarationQuestion, journeyClosed } from '@/server/domain/messages';
 import { handleInbound } from '@/server/inbound/handle-inbound';
 import { runDeclarationExpire } from '@/server/jobs/handlers/declaration-expire';
@@ -125,6 +125,37 @@ describe('the five questions', () => {
       declarationQuestion('arrival'),
       declarationQuestion('hands_free'),
     ]);
+  });
+});
+
+describe('a Company with a Fallback configured', () => {
+  // GLOSSARY.md: a Fallback is a monitor-role person plus a row in the fallback
+  // list, so a Company that configured one always has two monitor-role people.
+  // The Monitor is the monitor-role person who is NOT on that list, and a
+  // configured Fallback must not stop a Journey being declared.
+  it('declares with the Monitor chosen and the Fallback left out of it', async () => {
+    const [frankie] = await harness.db
+      .insert(person)
+      .values({
+        companyId: fixture.company.id,
+        name: 'Frankie Fallback',
+        phone: '+14035550103',
+        role: 'monitor',
+        consent: 'granted',
+      })
+      .returning();
+    await harness.db.insert(fallback).values({
+      companyId: fixture.company.id,
+      personId: frankie?.id ?? '',
+      position: 1,
+    });
+
+    const result = await text('JOURNEY');
+    expect(result).toEqual({ handled: true });
+
+    const row = await soleJourney();
+    expect(row.state).toBe('declaring');
+    expect(row.monitorId).toBe(fixture.monitor.id);
   });
 });
 
