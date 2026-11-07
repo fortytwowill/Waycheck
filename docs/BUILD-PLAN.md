@@ -6,11 +6,11 @@ Written in the `/spec` issue format so it can be filed as the first GitHub issue
 
 Companies need to know that a person driving alone is still fine. The full design is in `SPEC.md`. This slice proves the core loop end to end on the smallest surface: a Traveller declares a Journey by text, starts it, answers Check-ins, and the Monitor is told by text when a Check-in or Arrival is missed. Everything rides on durable timers and a transactional outbox, which are the parts that are hardest to retrofit.
 
-**This slice is not safe for real travellers.** No Watchdog, no Voice Confirmation, no Live Board, no Undelivered Alert handling. Test phone numbers only.
+**This slice is not safe for real travellers.** As scoped it had no Watchdog, no Voice Confirmation, no Live Board and no Undelivered Alert handling. The Watchdog, Voice Confirmation and the Undelivered Alert have since been built as the child issues listed below, and the Live Board has only its data layer, so the warning still stands until the Console lands. Test phone numbers only.
 
 ## Current state
 
-Verified 2026-11-06: `/Users/capyco/Waycheck` holds `SPEC.md`, `GLOSSARY.md`, six ADRs and these docs. No code, no git repository, no GitHub repository. No Twilio account exists, so no real SMS can be sent.
+Verified 2026-11-06: the slice below is built, along with the children listed under "Child issues that follow", on the branch `feat/foundation-outbox`, eleven commits ahead of `main` with a clean tree and no pull request yet. `docs/adr/` now holds nine ADRs. The gates are green: `pnpm typecheck` and `pnpm lint` report nothing, `pnpm test` runs 464 tests in 31 files and every one passes, coverage on `src/server/domain` is 99.59% of lines against the 80% floor set below, and the last three CI runs are green. No Twilio account is in use, `SMS_PROVIDER` defaults to `fake`, so no real SMS can be sent, and nothing here is safe for a real Traveller until the Console lands.
 
 ## Proposed change
 
@@ -110,12 +110,51 @@ This is above the 1 to 3 day guideline for one issue. If it must be split: steps
 
 ## Out of scope
 
-Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, Mantine screens beyond the placeholder, bug-report footer, theme toggle, sending real email (only Mailpit infrastructure ships), Twilio gateway, inbound webhook and signature check, delivery status callbacks, per-Company credentials, rest-stop Check-ins, Monitor acknowledgement and closing, Watchdog, Live Board.
+Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, Mantine screens beyond the placeholder, bug-report footer, theme toggle, sending real email (only Mailpit infrastructure ships), Twilio gateway, inbound webhook and signature check, delivery status callbacks, per-Company credentials and the Settings page that holds them (`.gstack/spec-drafts/issue-5-service-credentials.md`), rest-stop Check-ins, Monitor acknowledgement and closing, Watchdog, Live Board.
 
 ## Child issues that follow
 
-Twilio gateway and webhook, Watchdog and Degraded Mode, Voice Confirmation, Console with Better Auth and Live Board, Routes and Daylight Window, Risk Score and Approval, Incidents, Reports, theme toggle and Bug Report footer.
+Watchdog and Degraded Mode is **done**: `src/watchdog.ts`, `pnpm watchdog`, the
+`heartbeat` and `outage` tables, and START failing closed on an open outage. Two
+parts of it wait on other children, and both are recorded under "Known gaps" in
+`docs/BACKEND.md`: Degraded Mode cannot text the Admins until Better Auth gives
+an Admin an identity, and the per-Company messaging health check needs Twilio.
+
+Twilio gateway and webhook is **done**: `TwilioGateway`, `createGateway`,
+`POST /api/sms` and `POST /api/sms/status`, both signature-verified. Two things
+it did not do: credentials are still environment variables rather than encrypted
+per-Company rows (`docs/adr/0001`, the Settings page child), and a failed alert
+still has no Fallback or Undelivered Alert behind it.
+
+Delivery confirmation and the Undelivered Alert are **done**: the
+`message.confirm` job, the `Mailer` port with its SMTP and logging
+implementations, one SMS retry, and the Undelivered Alert email. The Fallback
+list and the voice call that `SPEC.md` Reliability 2 places between the retry and
+the Undelivered Alert are not built, so the escalation skips from the retry to
+the operator.
+
+Voice for Monitor alerts is **done**, which `SPEC.md:91` puts before the
+Traveller's Voice Confirmation: `placeCall`, the `message_channel` column, the
+`/api/voice/script` TwiML route, and the voice rung in the ladder.
+
+The Traveller's Voice Confirmation is **done**: the `voice_called_at` claim, the
+`checkin.voice.window` job (T2), the `<Gather>` script and the keypress route,
+which confirms through the same function the inbound `OK` path uses.
+
+Fallback lists are **done**: the `fallback` table, the per-person ladder in
+`nextEscalation`, and the escalation reading a position directly so a list edited
+mid-escalation cannot change which person a rung meant. Nothing manages the list
+yet; that is the Settings page.
+
+The Live Board's **data layer** is done and tested, with no HTTP surface on
+purpose: the board lists where people are driving and the numbers to reach them,
+so it must not be served before Better Auth and the role model exist.
+`readLiveBoard` returns the rows and the health the banner needs; the staleness
+and health rules are pure functions in `src/server/domain/live-board.ts`. What
+remains for the Live Board is Better Auth, the role gate and the page.
+
+Still to come: the Console, which is Better Auth, the role gate and the Live Board page; Service credentials and the Settings page, which also brings Fallback list management and per-Company encrypted Twilio credentials; the hourly per-Company messaging health check, which cannot be tested until those credentials exist; Routes and the Daylight Window; Risk Score and Approval; Incidents; Reports; the theme toggle and the Bug Report footer.
 
 ## Related
 
-- `SPEC.md`, `GLOSSARY.md`, `docs/adr/0001` to `0006`
+- `SPEC.md`, `GLOSSARY.md`, `docs/adr/0001` to `0009`

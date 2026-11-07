@@ -48,8 +48,12 @@ _Avoid_: Completion, finish
 The span between sunrise and sunset, looked up by API for the starting point and destination and shown to the Traveller. A Journey must fit inside it unless an Approver approves.
 _Avoid_: Daytime, sun hours
 
+**Declared Weather**:
+The Traveller's own answer about driving conditions, given during declaration as one number from a fixed set of seven: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other hazard. Answer 1 is not a hazard; 2 to 7 are. Separate from Fetched Weather, the reading from the Company's weather source for the same Journey.
+_Avoid_: Conditions, forecast, cloudy
+
 **Risk Score**:
-A number computed from the Traveller's declared condition, weather, phone coverage answer and night travel. The worse of declared and fetched weather is used. Above the company threshold, the Journey needs Approval.
+A number computed from the Traveller's declared condition, Declared Weather, phone coverage answer and night travel. The worse of Declared and Fetched Weather is used. Above the company threshold, the Journey needs Approval.
 _Avoid_: Rating, risk level
 
 **Approval**:
@@ -77,7 +81,7 @@ A new expected arrival time set by the Monitor after a NO, with a written justif
 _Avoid_: Delay, postponement
 
 **Fallback**:
-The next person in a configured ordered list, tried when the Monitor or Approver does not respond.
+The next person in a configured ordered list, tried when the Monitor or Approver does not respond. A Fallback is not a role of its own: it is a person enrolled with the `monitor` role plus a row in the `fallback` list that gives their position, which is why `pnpm seed` enrols one that way.
 _Avoid_: Backup, deputy
 
 **Company**:

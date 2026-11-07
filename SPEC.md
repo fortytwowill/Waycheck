@@ -9,7 +9,7 @@ Open-source (MIT), multi-Company SaaS. Travellers use SMS and voice only. Admin,
 ## Journey lifecycle
 
 1. **Enrol.** Admin adds a Traveller by name and mobile number. First text asks for YES. STOP ends all texts and notifies the Monitor and Admin.
-2. **Declare** by SMS, in this order: starting point, destination, departure time, Route, hours slept, physical condition (1 to 3), mental condition (1 to 3), weather, phone coverage (yes, no, unsure), hands-free device (yes, no). Hands-free "no" blocks the Journey. One declared, approved or underway Journey per Traveller.
+2. **Declare** by SMS, in this order: starting point, destination, departure time, Route, hours slept, physical condition (1 to 3), mental condition (1 to 3), Declared Weather (1 to 7), phone coverage (yes, no, unsure), hands-free device (yes, no). Hands-free "no" blocks the Journey. One declared, approved or underway Journey per Traveller.
 3. **Route choice.** Google Maps returns numbered Routes with Estimated Duration (driving time plus Break Allowance, default 10 minutes per driving hour). Each shows Road Conditions. The Traveller replies with one number.
 4. **Checks.** The Daylight Window comes from a sunrise and sunset API for the start and destination and is shown to the Traveller. Risk Score is computed. Approval is required if any of these hold: Risk Score above threshold, any part outside the Daylight Window, phone coverage not full.
 5. **Approval.** Approver gets an SMS and a web card, replies YES or NO. No answer within the timeout moves to the next Fallback, then auto-denies. The Traveller is told and may resubmit.
@@ -33,10 +33,12 @@ Replies are parsed leniently ("ok", "OK.", "okay", thumbs-up). Unclear replies g
 
 One point each: slept under 6 hours, tired or stressed or unwell, bad weather (worse of declared and fetched), Road Conditions hazard on the Route, phone coverage not full, night travel, Journey over 4 hours. Two points for sleep under 4 hours. Default threshold 3. Weights and threshold are editable.
 
+Bad weather means a Declared Weather answer of 2 to 7, or a fetched condition that maps to one of them. "Worse of declared and fetched" is a hazard if either source reports one, so the seven answers need no severity order. A weather answer that never parses, or a fetched source that fails, counts as a hazard and is marked unverified, by fail-closed rule 9 below.
+
 ## Company configuration (web)
 
 Everything below is per Company and editable in the console:
-- Twilio, Google Maps, weather and Road Conditions credentials (511 Alberta, DriveBC). Stored encrypted, never shown after saving.
+- Service credentials, stored encrypted and never shown after saving: Twilio (Account SID, Auth Token, sending number or Messaging Service SID), Google Maps (one key, used for Routes and Geocoding), the weather source, and the Road Conditions source for each region the Company drives (511 Alberta, DriveBC). A source needing no secret, such as an open data feed, is configured with its URL alone. Transactional email is not here: it is an operator credential by `docs/adr/0009-resend-over-smtp-for-email.md`.
 - Monitor and Approver, each an ordered list with Fallbacks.
 - Risk weights and threshold, Check-in Frequency table, Break Allowance.
 - T1, T2, T3, acknowledgement time, Approval timeout, start-expiry time.

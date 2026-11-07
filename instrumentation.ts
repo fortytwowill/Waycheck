@@ -1,0 +1,40 @@
+/**
+ * Next.js runs `register` once, before the first request: the `web` process's
+ * equivalent of the worker's boot.
+ *
+ * Safety invariant 7: the environment is validated at startup. Invariant 9: a
+ * production process with development tools enabled refuses to start, rather
+ * than serving requests until something happens to read the config. The refusal
+ * itself lives in `loadConfig`; this file is only what makes it happen early.
+ */
+export async function register(): Promise<void> {
+  // The edge runtime has no server environment to validate, and importing the
+  // config there would pull the database client into a bundle that cannot use it.
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+
+  const { getConfig } = await import('./src/server/config');
+  const config = getConfig();
+
+  // The web process converts a declared wall-clock time to an instant, and the
+  // worker fires the timers for it. If the two runtimes disagree about a zone,
+  // a Check-in is due an hour from where the Traveller was told, so neither
+  // starts. See src/server/tz-guard.ts.
+  const [{ getDb }, { createLogger }, { systemClock }, { assertTimeZoneAgreement }] =
+    await Promise.all([
+      import('./src/server/db/client'),
+      import('./src/server/log'),
+      import('./src/server/clock'),
+      import('./src/server/tz-guard'),
+    ]);
+
+  const log = createLogger(
+    { level: config.logLevel, now: () => systemClock.now() },
+    { process: 'web' },
+  );
+
+  await assertTimeZoneAgreement({
+    db: getDb(config.databaseUrl).db,
+    log,
+    process: 'web',
+  });
+}

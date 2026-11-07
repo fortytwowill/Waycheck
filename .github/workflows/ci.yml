@@ -1,0 +1,77 @@
+name: CI
+
+# The three gates CLAUDE.md requires before work is called done, plus the
+# coverage floor and a production build, run on every push and pull request so a
+# green working tree on one machine is not the only evidence. The integration
+# tests need a real Postgres, so one runs as a service.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+# A new push to the same branch cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        # Pinned to the same version as docker-compose.yml. "postgres:16" would
+        # silently change under a rebuild.
+        image: postgres:16.15-alpine
+        env:
+          POSTGRES_USER: waycheck
+          POSTGRES_PASSWORD: waycheck
+          POSTGRES_DB: waycheck_test
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U waycheck -d waycheck_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      # The integration harness reads DATABASE_URL_TEST; config.ts requires
+      # DATABASE_URL. Both point at the service above.
+      DATABASE_URL: postgres://waycheck:waycheck@localhost:5433/waycheck_test
+      DATABASE_URL_TEST: postgres://waycheck:waycheck@localhost:5433/waycheck_test
+      DEV_TOOLS_ENABLED: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The tests do not create the schema, so the migrations run first.
+      - run: pnpm db:migrate
+
+      - run: pnpm typecheck
+
+      - run: pnpm lint
+
+      - run: pnpm test
+
+      # The 80% floor on src/server/domain from docs/BUILD-PLAN.md. vitest exits
+      # non-zero when the threshold is missed, so this is the gate, not a report.
+      - run: pnpm exec vitest run --coverage
+
+      # None of the gates above compile the Next.js app, so a broken route
+      # export or server and client boundary would reach main unnoticed. Built
+      # with NODE_ENV=production, which is also what proves invariant 9: startup
+      # refuses production with the development tools enabled.
+      - run: pnpm build
+        env:
+          NODE_ENV: production

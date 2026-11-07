@@ -1,0 +1,309 @@
+import { z } from 'zod';
+
+/**
+ * Safety invariant 7: secrets come from the environment and are validated at
+ * startup. This module throws on a bad value at import time, so a misconfigured
+ * process fails before it can accept a Journey.
+ *
+ * Defaults are applied in code with `??` rather than through zod's `.default()`
+ * so that the schema validates only what the operator actually supplied, and
+ * the default for each constant is readable in one place below.
+ */
+
+/** Minutes. Every timing in the product is a whole number of minutes. */
+const minutesSchema = z.coerce
+  .number({ error: 'must be a whole number of minutes' })
+  .int({ error: 'must be a whole number of minutes' })
+  .positive({ error: 'must be greater than zero' });
+
+/** Seconds. The Watchdog's cadence is finer than a minute by design. */
+const secondsSchema = z.coerce
+  .number({ error: 'must be a whole number of seconds' })
+  .int({ error: 'must be a whole number of seconds' })
+  .positive({ error: 'must be greater than zero' });
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).optional(),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+  DATABASE_URL: z.string({ error: 'is required' }).min(1, { error: 'is required' }),
+  DATABASE_URL_TEST: z.string().min(1).optional(),
+  DEV_TOOLS_ENABLED: z.enum(['true', 'false'], { error: 'must be "true" or "false"' }).optional(),
+  CHECKIN_REPLY_WINDOW_MIN: minutesSchema.optional(),
+  ARRIVAL_ALERT_WAIT_MIN: minutesSchema.optional(),
+  DECLARATION_IDLE_MIN: minutesSchema.optional(),
+  READY_EXPIRY_MIN: minutesSchema.optional(),
+  SEND_CLAIM_TIMEOUT_MIN: minutesSchema.optional(),
+  WORKER_HEARTBEAT_SEC: secondsSchema.optional(),
+  HEARTBEAT_STALE_SEC: secondsSchema.optional(),
+  WATCHDOG_INTERVAL_SEC: secondsSchema.optional(),
+  JOB_OVERDUE_GRACE_MIN: minutesSchema.optional(),
+  /**
+   * The external dead-man URL. Optional, but a deployment without it has no
+   * outside witness: if the whole host dies, including the Watchdog, nobody is
+   * told. `src/watchdog.ts` warns at startup when it is unset.
+   */
+  DEADMAN_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
+  /**
+   * Which gateway sends texts. `fake` prints them. Defaults to `fake` whatever
+   * `NODE_ENV` says: sending for real is an explicit act, not a side effect of
+   * deploying (invariant 5).
+   */
+  SMS_PROVIDER: z.enum(['fake', 'twilio'], { error: 'must be "fake" or "twilio"' }).optional(),
+  TWILIO_ACCOUNT_SID: z.string().min(1).optional(),
+  TWILIO_AUTH_TOKEN: z.string().min(1).optional(),
+  TWILIO_STATUS_CALLBACK_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
+  /**
+   * The public origin Twilio was configured to call, for example
+   * `https://waycheck.example.com`. Twilio signs that URL, and behind a tunnel
+   * or a load balancer it is not the URL this process sees, so the signature
+   * check uses this when it is set.
+   */
+  PUBLIC_BASE_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
+  /**
+   * The delivery wait D from `SPEC.md` Reliability 1: how long an alert may go
+   * without a `delivered` receipt before it counts as unconfirmed.
+   */
+  DELIVERY_WAIT_MIN: minutesSchema.optional(),
+  /**
+   * T2 in the Check-in ladder: how long a Traveller has to press a key on the
+   * Voice Confirmation before the Monitor is alerted.
+   */
+  VOICE_REPLY_WINDOW_MIN: minutesSchema.optional(),
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number({ error: 'must be a port number' }).int().positive().optional(),
+  SMTP_SECURE: z.enum(['true', 'false'], { error: 'must be "true" or "false"' }).optional(),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  MAIL_FROM: z.string().min(1).optional(),
+  /**
+   * Where an Undelivered Alert goes. `SPEC.md` Reliability 2 wants all Admins
+   * and the platform operator; until Better Auth gives an Admin an identity,
+   * this single address is the operator.
+   */
+  OPERATOR_EMAIL: z.string().min(1).optional(),
+});
+
+/**
+ * Constants with no environment override. These are product rules, not
+ * deployment settings: changing one changes what Waycheck promises, so it
+ * belongs in a commit and not in a shell.
+ */
+export const MAX_BAD_INPUT = 3;
+export const MAX_SEND_ATTEMPTS = 5;
+export const MAX_JOURNEY_HOURS = 14;
+export const DEPARTURE_PAST_TOLERANCE_MIN = 15;
+/**
+ * How old a `pending` message_log row must be before the sweep enqueues it. The
+ * send job is enqueued as soon as the row commits, so anything younger than this
+ * is almost certainly already in flight and sweeping it would only duplicate work.
+ */
+export const SWEEP_PENDING_MIN_AGE_MIN = 1;
+
+/** How often the Live Board refreshes itself. `SPEC.md`: every 15 seconds. */
+export const BOARD_REFRESH_SEC = 15;
+
+/**
+ * How old the Live Board's data may be before it stops claiming to be live.
+ * `SPEC.md`: more than 60 seconds, or a failed refresh, turns it grey.
+ *
+ * Four missed refreshes rather than one: a single slow response is not a reason
+ * to tell a Monitor to start ringing people.
+ */
+export const BOARD_STALE_AFTER_SEC = 60;
+
+/**
+ * How many times the job runner retries a handler that throws. Above
+ * `MAX_SEND_ATTEMPTS` on purpose: the send handler counts its own attempts and
+ * gives up by marking the row `failed`, so the runner's limit is the backstop
+ * for an unexpected fault, not the send policy.
+ */
+export const JOB_RETRY_LIMIT = 10;
+
+/** Seconds before the job runner's first retry. It backs off exponentially. */
+export const JOB_RETRY_DELAY_SECONDS = 15;
+
+/** The sweep runs every minute, which is the resolution the outbox needs. */
+export const MESSAGE_SWEEP_CRON = '* * * * *';
+
+/** Defaults for the overridable timings. Minutes. */
+const DEFAULTS = {
+  // Amended from 10 by the spec decision recorded on issue #2: a driver needs
+  // longer than ten minutes to find a safe place to stop and reply.
+  CHECKIN_REPLY_WINDOW_MIN: 15,
+  // Amended from 30 by the same decision.
+  ARRIVAL_ALERT_WAIT_MIN: 45,
+  DECLARATION_IDLE_MIN: 30,
+  READY_EXPIRY_MIN: 60,
+  // How long a `sending` claim may stand before the sweep treats the sending
+  // process as dead and recovers the row.
+  SEND_CLAIM_TIMEOUT_MIN: 5,
+} as const;
+
+/** Defaults for the Watchdog's timings. Seconds, except where named otherwise. */
+const WATCHDOG_DEFAULTS = {
+  // SPEC.md Reliability 3: the worker beats every 30 seconds.
+  WORKER_HEARTBEAT_SEC: 30,
+  // Three missed beats, not one. A single slow beat under load is not an
+  // outage, and a false Degraded Mode text teaches a Traveller to ignore the
+  // real one.
+  HEARTBEAT_STALE_SEC: 90,
+  // SPEC.md Reliability 3: the Watchdog checks every minute.
+  WATCHDOG_INTERVAL_SEC: 60,
+  // Minutes. T2: long enough for someone to pull over and answer a call, short
+  // enough that a Monitor still has time to act. Ten minutes.
+  VOICE_REPLY_WINDOW_MIN: 10,
+  // Minutes. The grace a scheduled job gets before it counts as overdue. Wide
+  // enough to cover pg-boss's retry backoff on a transient database blip.
+  JOB_OVERDUE_GRACE_MIN: 5,
+} as const;
+
+/** Defaults for email and the delivery wait. */
+const MAIL_DEFAULTS = {
+  /**
+   * Minutes. `SPEC.md` names D but sets no value. Five minutes: an SMS that is
+   * going to arrive usually does so in seconds, so a longer wait only delays
+   * the escalation, and a shorter one would escalate on a slow carrier.
+   */
+  DELIVERY_WAIT_MIN: 5,
+  /** Mailpit's SMTP port, which is also the conventional local one. */
+  SMTP_PORT: 1025,
+  MAIL_FROM: 'waycheck@localhost',
+} as const;
+
+export interface Config {
+  readonly nodeEnv: 'development' | 'test' | 'production';
+  readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  readonly databaseUrl: string;
+  readonly databaseUrlTest: string | undefined;
+  readonly devToolsEnabled: boolean;
+  readonly checkInReplyWindowMin: number;
+  readonly arrivalAlertWaitMin: number;
+  readonly declarationIdleMin: number;
+  readonly readyExpiryMin: number;
+  readonly sendClaimTimeoutMin: number;
+  readonly workerHeartbeatSec: number;
+  readonly heartbeatStaleSec: number;
+  readonly watchdogIntervalSec: number;
+  readonly jobOverdueGraceMin: number;
+  readonly deadmanUrl: string | undefined;
+  readonly smsProvider: 'fake' | 'twilio';
+  readonly twilioAccountSid: string | undefined;
+  readonly twilioAuthToken: string | undefined;
+  readonly twilioStatusCallbackUrl: string | undefined;
+  readonly publicBaseUrl: string | undefined;
+  readonly deliveryWaitMin: number;
+  readonly voiceReplyWindowMin: number;
+  readonly smtpHost: string | undefined;
+  readonly smtpPort: number;
+  readonly smtpSecure: boolean;
+  readonly smtpUser: string | undefined;
+  readonly smtpPassword: string | undefined;
+  readonly mailFrom: string;
+  readonly operatorEmail: string | undefined;
+}
+
+export class ConfigError extends Error {
+  override readonly name = 'ConfigError';
+}
+
+/**
+ * An unvalidated environment. Deliberately not `NodeJS.ProcessEnv`: that type
+ * asserts `NODE_ENV` is present and already one of three values, which is the
+ * very thing this function exists to check.
+ */
+export type RawEnv = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Validates an environment and returns the config. Exported so a test can feed
+ * it an environment without touching `process.env`.
+ */
+export function loadConfig(env: RawEnv): Config {
+  const parsed = envSchema.safeParse(env);
+
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
+      .join('; ');
+    throw new ConfigError(`Invalid environment: ${problems}`);
+  }
+
+  const value = parsed.data;
+  const nodeEnv = value.NODE_ENV ?? 'development';
+  const devToolsEnabled = value.DEV_TOOLS_ENABLED === 'true';
+
+  // Safety invariant 9: development tools never reach production.
+  if (nodeEnv === 'production' && devToolsEnabled) {
+    throw new ConfigError(
+      'DEV_TOOLS_ENABLED must be false when NODE_ENV=production. Development tools never reach production.',
+    );
+  }
+
+  const smsProvider = value.SMS_PROVIDER ?? 'fake';
+
+  // Invariant 5 and invariant 7. A process that asks to send real texts without
+  // credentials must not start: starting it would print every alert to a log
+  // while the Traveller believed a Monitor could be reached.
+  if (smsProvider === 'twilio' && (!value.TWILIO_ACCOUNT_SID || !value.TWILIO_AUTH_TOKEN)) {
+    throw new ConfigError(
+      'SMS_PROVIDER=twilio requires TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.',
+    );
+  }
+
+  // The inbound webhook and the delivery receipts are both signed with the auth
+  // token, so a Twilio deployment with no token could not verify either.
+  if (smsProvider === 'twilio' && !value.PUBLIC_BASE_URL) {
+    throw new ConfigError(
+      'SMS_PROVIDER=twilio requires PUBLIC_BASE_URL: Twilio signs the URL it calls, ' +
+        'and the signature cannot be checked against the URL this process sees behind a proxy.',
+    );
+  }
+
+  return {
+    nodeEnv,
+    logLevel: value.LOG_LEVEL ?? 'info',
+    databaseUrl: value.DATABASE_URL,
+    databaseUrlTest: value.DATABASE_URL_TEST,
+    devToolsEnabled,
+    checkInReplyWindowMin: value.CHECKIN_REPLY_WINDOW_MIN ?? DEFAULTS.CHECKIN_REPLY_WINDOW_MIN,
+    arrivalAlertWaitMin: value.ARRIVAL_ALERT_WAIT_MIN ?? DEFAULTS.ARRIVAL_ALERT_WAIT_MIN,
+    declarationIdleMin: value.DECLARATION_IDLE_MIN ?? DEFAULTS.DECLARATION_IDLE_MIN,
+    readyExpiryMin: value.READY_EXPIRY_MIN ?? DEFAULTS.READY_EXPIRY_MIN,
+    sendClaimTimeoutMin: value.SEND_CLAIM_TIMEOUT_MIN ?? DEFAULTS.SEND_CLAIM_TIMEOUT_MIN,
+    workerHeartbeatSec: value.WORKER_HEARTBEAT_SEC ?? WATCHDOG_DEFAULTS.WORKER_HEARTBEAT_SEC,
+    heartbeatStaleSec: value.HEARTBEAT_STALE_SEC ?? WATCHDOG_DEFAULTS.HEARTBEAT_STALE_SEC,
+    watchdogIntervalSec: value.WATCHDOG_INTERVAL_SEC ?? WATCHDOG_DEFAULTS.WATCHDOG_INTERVAL_SEC,
+    jobOverdueGraceMin: value.JOB_OVERDUE_GRACE_MIN ?? WATCHDOG_DEFAULTS.JOB_OVERDUE_GRACE_MIN,
+    deadmanUrl: value.DEADMAN_URL,
+    smsProvider,
+    twilioAccountSid: value.TWILIO_ACCOUNT_SID,
+    twilioAuthToken: value.TWILIO_AUTH_TOKEN,
+    twilioStatusCallbackUrl: value.TWILIO_STATUS_CALLBACK_URL,
+    publicBaseUrl: value.PUBLIC_BASE_URL,
+    deliveryWaitMin: value.DELIVERY_WAIT_MIN ?? MAIL_DEFAULTS.DELIVERY_WAIT_MIN,
+    voiceReplyWindowMin: value.VOICE_REPLY_WINDOW_MIN ?? WATCHDOG_DEFAULTS.VOICE_REPLY_WINDOW_MIN,
+    smtpHost: value.SMTP_HOST,
+    smtpPort: value.SMTP_PORT ?? MAIL_DEFAULTS.SMTP_PORT,
+    smtpSecure: value.SMTP_SECURE === 'true',
+    smtpUser: value.SMTP_USER,
+    smtpPassword: value.SMTP_PASSWORD,
+    mailFrom: value.MAIL_FROM ?? MAIL_DEFAULTS.MAIL_FROM,
+    operatorEmail: value.OPERATOR_EMAIL,
+  };
+}
+
+let cached: Config | undefined;
+
+/**
+ * The process config. Read lazily and then cached, so importing a module that
+ * mentions config does not throw inside a unit test that never needs an
+ * environment.
+ */
+export function getConfig(): Config {
+  cached ??= loadConfig(process.env);
+  return cached;
+}
+
+/** Test seam: forgets the cached config so the next read re-validates. */
+export function resetConfigCache(): void {
+  cached = undefined;
+}

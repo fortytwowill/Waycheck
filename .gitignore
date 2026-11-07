@@ -5,6 +5,9 @@ node_modules/
 !.env.example
 *.log
 coverage/
+# Test-run reports written by the local tooling, not by vitest itself.
+.vitest/
+*.tsbuildinfo
 .DS_Store
 
 # Session scratch, rewritten by tooling on every run
