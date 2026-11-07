@@ -1,5 +1,5 @@
 /**
- * When a Journey's Check-ins fall due. The table is docs/BACKEND.md:141.
+ * When a Journey's Check-ins fall due. The table is docs/BACKEND.md:168.
  *
  * Under two hours there is one Check-in, at the midpoint. From two hours up,
  * one every 60 minutes after the start, strictly before arrival: the Arrival

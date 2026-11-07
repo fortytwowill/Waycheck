@@ -43,7 +43,8 @@ services:
     environment:
       MP_MAX_MESSAGES: "500"
 
-  # Public HTTPS tunnel so Twilio can reach a local webhook. Unused until the Twilio issue.
+  # Public HTTPS tunnel so Twilio can reach a local webhook. Needed whenever a
+  # real Twilio number points at this machine; unused while SMS_PROVIDER=fake.
   # Start with: docker compose --profile tunnel up -d tunnel
   tunnel:
     profiles: ["tunnel"]

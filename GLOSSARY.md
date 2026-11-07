@@ -81,7 +81,7 @@ A new expected arrival time set by the Monitor after a NO, with a written justif
 _Avoid_: Delay, postponement
 
 **Fallback**:
-The next person in a configured ordered list, tried when the Monitor or Approver does not respond.
+The next person in a configured ordered list, tried when the Monitor or Approver does not respond. A Fallback is not a role of its own: it is a person enrolled with the `monitor` role plus a row in the `fallback` list that gives their position, which is why `pnpm seed` enrols one that way.
 _Avoid_: Backup, deputy
 
 **Company**:

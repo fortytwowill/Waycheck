@@ -6,12 +6,12 @@ Tools that help while building and are switched off or deleted when the applicat
 
 | Tool | Purpose | Start | Where | Off switch |
 |---|---|---|---|---|
-| Mailpit | Catches all outgoing email: magic-link sign-in, bug reports, Undelivered Alert and outage emails | `pnpm dev:tools` | inbox `http://127.0.0.1:8025`, SMTP `127.0.0.1:1025` | stop the `dev-tools` profile; set real SMTP settings |
+| Mailpit | Catches all outgoing email. Today that is the Undelivered Alert to the operator; magic-link sign-in and bug reports arrive with their own issues | `pnpm dev:tools` | inbox `http://127.0.0.1:8025`, SMTP `127.0.0.1:1025` | stop the `dev-tools` profile; set real SMTP settings |
 | Dev console | In-app page: send texts as the Traveller or Monitor, read every text Waycheck "sent", see Journeys and jobs | `pnpm dev` with `DEV_TOOLS_ENABLED=true` | `http://localhost:3000/dev` | `DEV_TOOLS_ENABLED=false`, or delete `src/dev/` and `app/dev/` |
 | Simulator | Same as the console's send form, from the terminal | `pnpm sim --from +14035550101 --body START` | terminal | delete `scripts/sim.ts` |
 | Drizzle Studio | Browse and edit tables | `pnpm db:studio` | `https://local.drizzle.studio` | do not run it |
 | Test database | Throwaway Postgres on port 5433 for vitest | `docker compose up -d db-test` | `127.0.0.1:5433` | needed by tests, keep |
-| Tunnel | Public HTTPS URL to the local web server for Twilio webhooks | `docker compose --profile tunnel up -d tunnel` | URL in `docker compose logs tunnel` | stop it. Unused until the Twilio issue |
+| Tunnel | Public HTTPS URL to the local web server for Twilio webhooks | `docker compose --profile tunnel up -d tunnel` | URL in `docker compose logs tunnel` | stop it. Needed now that `POST /api/sms` and `POST /api/sms/status` exist, whenever a real Twilio number is pointed at this machine |
 
 New scripts: `pnpm dev:tools` runs `docker compose --profile dev-tools up -d`. `pnpm db:studio` runs `drizzle-kit studio`.
 
@@ -36,7 +36,7 @@ The console is read-only apart from Simulate. It never edits state by hand, so i
 
 ## Email in development
 
-Real email arrives with the console and Better Auth issues, but the infrastructure is ready now.
+Waycheck sends email already: the `message.confirm` job emails the Undelivered Alert to the operator when every channel for every person on the ladder has failed. The addresses for sign-in and bug reports arrive with the console and Better Auth issues.
 
 ```
 SMTP_HOST=127.0.0.1
@@ -53,7 +53,7 @@ interface Mailer {
 }
 ```
 
-In development the SMTP implementation points at Mailpit. In production it points at Resend's SMTP endpoint through the same four settings, by `docs/adr/0009-resend-over-smtp-for-email.md`. Mailpit needs no credentials. Production SMTP credentials are secrets and come from the environment.
+`createMailer` chooses the implementation: `SmtpMailer` when `SMTP_HOST` is set and `LogMailer` otherwise. `LogMailer` writes the whole message through the logger at `warn` rather than dropping it, so an Undelivered Alert is never lost to a missing setting. In development the SMTP implementation points at Mailpit. In production it points at Resend's SMTP endpoint through the same settings, with `SMTP_USER=resend` and the Resend API key as `SMTP_PASSWORD`, by `docs/adr/0009-resend-over-smtp-for-email.md`. Mailpit needs no credentials. Production SMTP credentials are secrets and come from the environment. `OPERATOR_EMAIL` names the one address that receives an Undelivered Alert until Better Auth gives an Admin an identity.
 
 ## Hygiene
 

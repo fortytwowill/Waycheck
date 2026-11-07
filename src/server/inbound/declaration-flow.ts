@@ -212,7 +212,7 @@ async function answerDeclaration(ctx: FlowContext, active: Journey): Promise<voi
  * Routes one text from a consenting Traveller.
  *
  * During a declaration the text is read as the answer to the current question
- * and reply classification is skipped, except for CANCEL (docs/BACKEND.md:93).
+ * and reply classification is skipped, except for CANCEL (docs/BACKEND.md:120).
  */
 export async function routeTravellerText(ctx: FlowContext): Promise<void> {
   const active = await findActiveByTraveller(ctx.exec, ctx.traveller.id);

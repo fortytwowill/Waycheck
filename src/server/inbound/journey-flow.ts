@@ -169,7 +169,7 @@ async function markArrived(ctx: FlowContext, active: Journey): Promise<void> {
 
 /**
  * `NO` to the arrival prompt. The Journey stays `underway`: only an arrival or
- * the Monitor closes it (docs/BACKEND.md:114). The Monitor is alerted under the
+ * the Monitor closes it (docs/BACKEND.md:141). The Monitor is alerted under the
  * same dedupe key the `arrival.alert` job uses, so the two cannot both alert.
  */
 async function reportNotArrived(ctx: FlowContext, active: Journey): Promise<void> {
@@ -215,7 +215,7 @@ async function reportNotArrived(ctx: FlowContext, active: Journey): Promise<void
 /**
  * A reply Waycheck could not read. One re-prompt while a Check-in is awaiting an
  * answer; a second unclear reply is ignored and counts as no reply
- * (docs/BACKEND.md:125), which leaves the window job to flag it.
+ * (docs/BACKEND.md:152), which leaves the window job to flag it.
  */
 async function handleUnclear(
   ctx: FlowContext,

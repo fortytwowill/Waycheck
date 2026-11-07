@@ -5,7 +5,7 @@ Read `DATABASE.md` first. Terms are in `GLOSSARY.md`.
 ## Process model
 
 ```
- Simulator (pnpm sim)        Twilio webhook (later issue)
+ Simulator (pnpm sim)        Twilio webhook (POST /api/sms)
           \                         /
            v                       v
         handleInbound()  -- one function, the only entry for inbound text
@@ -20,7 +20,7 @@ Read `DATABASE.md` first. Terms are in `GLOSSARY.md`.
               |   checkin.* arrival.* ready.expire declaration.expire
 ```
 
-- `web`: Next.js. In the slice it serves `GET /api/health`, a placeholder page and, only when development tools are enabled, the `/dev` console (`DEVTOOLS.md`).
+- `web`: Next.js. It serves `GET /api/health`, the Twilio webhooks (`POST /api/sms`, `POST /api/sms/status`, `POST /api/voice/checkin` and `/api/voice/script`), a placeholder page and, only when development tools are enabled, the `/dev` console (`DEVTOOLS.md`). There is no Live Board page and no console page yet.
 - `worker`: `src/worker.ts`, runs every job handler. Run at least two replicas in production so one crash does not stall alerts. It also writes the `heartbeat` row every `WORKER_HEARTBEAT_SEC` on a plain timer.
 - `watchdog`: `src/watchdog.ts`, the fourth process. Started independently of the worker, because a supervisor that restarts both together loses the only witness to the worker's death. See "Watchdog" below.
 - Web and worker share `src/server/**`. Nothing in `src/server` imports from `app/`.
@@ -32,10 +32,15 @@ src/server/
   config.ts            zod-validated env + named constants
   clock.ts             Clock interface, SystemClock, FixedClock for tests
   log.ts               logger; masks phone numbers to last four digits
+  deps.ts              everything a flow or a job reaches the outside world through
+  web-deps.ts          builds those Deps for the web process
+  outbox.ts            the one outbox write: a pending row and its send job
+  tz-guard.ts          refuses to start when two processes disagree on an offset
   db/
     schema.ts          Drizzle tables (see DATABASE.md)
     client.ts          postgres client factory
     repo/              one file per table: queries only, no business rules
+      live-board.ts    the one read that crosses tables, for the Live Board
   domain/              pure functions, no I/O, 80%+ coverage
     phone.ts           E.164 normalise
     parse-time.ts      "HH:MM" in Company time zone
@@ -44,16 +49,38 @@ src/server/
     schedule.ts        Check-in schedule from duration
     transitions.ts     the only code that changes journey/check_in state
     messages.ts        every SMS string
+    delivery.ts        provider statuses, and the next rung of the ladder
+    voice.ts           the call's script and the URL the provider fetches it from
+    health.ts          the Watchdog's verdict, as a pure function
+    live-board.ts      the Live Board's staleness and health rules
+    result.ts          a validation outcome that carries its reason
+    tz.ts              the offset a runtime computes, and the probe that compares two
   gateway/
     message-gateway.ts interface
     fake-gateway.ts    in-memory, prints to the logger
+    create-gateway.ts  picks fake or Twilio from SMS_PROVIDER
+    twilio-gateway.ts  the only code that sends a real text or places a call
+    twilio-signature.ts the trust boundary for both Twilio webhooks
   inbound/
     handle-inbound.ts
+    flow-context.ts    what both flows are handed, and the outbox helpers
+    declaration-flow.ts the declaring and ready steps
+    journey-flow.ts    the underway steps: Check-in, Arrival, cancel
   jobs/
     boss.ts            pg-boss setup
     queues.ts          queue names and payload schemas (zod)
+    registry.ts        the one place a handler is bound to its queue
     handlers/          one file per job
+  mail/
+    mailer.ts          interface; the seam an Undelivered Alert leaves by
+    create-mailer.ts   SMTP when a host is set, otherwise the logger
+    log-mailer.ts      writes the mail at warn; what tests record with
+    smtp-mailer.ts     nodemailer; Mailpit in development
+  watchdog/
+    cycle.ts           one Watchdog pass: measure, judge, raise or clear
+    send-direct.ts     a Watchdog text, outside the outbox and the queue
 src/worker.ts          worker entry
+src/watchdog.ts        Watchdog entry, started apart from the worker
 scripts/seed.ts  scripts/sim.ts
 app/                   Next.js
 ```
@@ -138,7 +165,7 @@ An `OK` with no Check-in `prompted` or `flagged` gets "No Check-in is due right 
 `schedule.ts`, pure function:
 
 ```ts
-function checkInDueTimes(startedAt: Date, duration: Duration): Date[];
+function checkInDueTimes(start: Date, arrival: Date): readonly Date[];
 ```
 
 Duration is `expected_arrival - planned_departure` as declared. A late `START` keeps the same duration, so the effective arrival is `started_at + duration`.
@@ -326,11 +353,12 @@ stays `ready`, so START works as soon as monitoring is back.
 
 These are accepted only because the slice is test-only. Each has a child issue.
 
-- The escalation in `SPEC.md` Reliability 2 has no Fallback step. An unconfirmed alert is retried once by SMS, then placed as a voice call, then raises the Undelivered Alert. The next Fallback person belongs between the call and the alert; no Fallback list exists, so `nextEscalation` names that rung and the handler ends the ladder rather than pretending a person was tried. (Fallbacks.)
-- Nothing manages the Fallback list. The `fallback` table and the ladder work, but rows are created by hand or by `pnpm seed`; adding or reordering a Fallback needs the Settings page. (Console with Better Auth.)
-- An Approver has no alerts yet, so `SPEC.md` Reliability 2's "Monitor **or Approver** alert" is half built. (Risk Score and Approval.)
-- The Undelivered Alert emails the operator only. `SPEC.md` wants every Admin as well, and an Admin has no identity until Better Auth. It is also not shown anywhere, because the Live Board does not exist. (Console with Better Auth and Live Board.)
+- There is no web console at all: no Better Auth, no role gate and no page a Monitor or an Admin can open. The Live Board's data layer is built, `readLiveBoard` in `src/server/db/repo/live-board.ts` with the staleness and health rules in `src/server/domain/live-board.ts`, but nothing serves it over HTTP, and that is deliberate: the board shows a Traveller's whereabouts and phone number, so it waits for Better Auth and the role model rather than being exposed to anyone who knows the URL. Until the page lands, an Undelivered Alert is visible only in the email to the operator and in a log line. (Console with Better Auth and Live Board.)
+- Nothing manages the Fallback list. The `fallback` table and the per-person ladder work, but rows are created by hand or by `pnpm seed`; adding, removing or reordering a Fallback needs the Settings page. (Settings page.)
+- Twilio credentials come from the environment rather than from the encrypted per-Company rows that `adr/0001-companies-supply-their-own-service-keys.md` calls for, so one deployment carries one Company's Twilio account. (Settings page.)
 - Degraded Mode texts the Traveller and the Monitor, not the Admins: no Admin identity exists until Better Auth lands, and `SPEC.md` Reliability 4 wants all three. (Console with Better Auth.)
-- The hourly per-Company messaging health check in `SPEC.md` Reliability 8 is not built, because it needs Twilio credentials to test. START fails closed on an open outage only. (Twilio gateway.)
+- The Undelivered Alert emails the operator only, where `SPEC.md` wants every Admin as well. The same missing Admin identity is the reason. (Console with Better Auth.)
+- The hourly per-Company messaging health check in `SPEC.md` Reliability 8 is not built. The gateway it would send through exists; what is missing is a real Twilio account to measure against, because a check that only ever sees `FakeGateway` succeed would prove nothing. START failing closed on an open outage is the whole of Reliability 8 today. (Messaging health check.)
+- An Approver has no alerts yet, so `SPEC.md` Reliability 2's "Monitor **or Approver** alert" is half built. (Risk Score and Approval.)
 - A flagged Journey stays `underway` until the Traveller replies. The Monitor cannot close it. (Console.)
-- No voice call. (Voice Confirmation.)
+- `phone.ts` accepts `+1` North American Numbering Plan numbers only, a shortcut documented at `src/server/domain/phone.ts:9`. The first Company outside the NANP needs `libphonenumber-js` in its place. (First Company outside the NANP.)

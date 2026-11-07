@@ -5,7 +5,7 @@ import type { CheckInState, JourneyState } from '../db/schema';
  * 4: all state changes go through here, and an edge not in the tables below is
  * refused rather than written.
  *
- * The tables are docs/BACKEND.md:97 and :113, copied edge for edge. They are
+ * The tables are docs/BACKEND.md:124 and :140, copied edge for edge. They are
  * pure: the row update and the message_log row that announces it are the
  * caller's transaction. That split is deliberate, because a guard that also
  * wrote would have to be mocked in order to test the guard.

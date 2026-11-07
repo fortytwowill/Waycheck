@@ -18,18 +18,27 @@ Monitor.
 
 The full escalation ladder in `SPEC.md` Reliability 2 now runs: for each person
 a text, an SMS retry and a voice call, then the next Fallback, then the
-Undelivered Alert to the operator.
+Undelivered Alert to the operator. A startup guard refuses to run two processes
+that disagree about a Company's time-zone offset, so a Check-in cannot fall due
+at two different moments.
 
-One gate from the original list remains: there is **no Live Board**, so nothing
-shows a Monitor or an Admin what is happening, and an Undelivered Alert is
+The Live Board's data layer is built: `readLiveBoard` in
+`src/server/db/repo/live-board.ts`, with the staleness and health rules in
+`src/server/domain/live-board.ts`, tested, and with **no HTTP surface on
+purpose**. The board carries a Traveller's location and the number that reaches
+them, so nothing may serve it before Better Auth and the role model exist. Until
+then nothing shows a Monitor what is happening, and an Undelivered Alert is
 visible only in an email and a log line. Nothing manages the Fallback list
-either: rows are made by hand or by `pnpm seed`. Keep `SMS_PROVIDER=fake` and
-test numbers only until the console lands.
+either: rows are made by hand or by `pnpm seed`. There is no Admin identity, so
+Degraded Mode cannot text the Admins. The hourly per-Company messaging health
+check, which needs real Twilio credentials, the Approver alerts, and the
+Monitor's power to close a flagged Journey are all still missing.
 
 `SMS_PROVIDER` defaults to `fake` and sending for real takes an explicit
 `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
 numbers only. Do not point Waycheck at a real Twilio number, or enrol a real
-Traveller, until Voice Confirmation and the Live Board land.
+Traveller, until the Console lands: Better Auth, the role gate and the Live
+Board page.
 
 ## Read order
 
@@ -107,10 +116,12 @@ Bug fix starts with a failing test that reproduces it. New behaviour starts with
 
 ## Out of scope for the slice
 
-Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirmation, Fallbacks, Reports, web console, Better Auth, bug-report footer, theme toggle, per-Company encrypted credentials. Do not start these. Each is a later child issue.
+Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Reports, the Console, Better Auth, bug-report footer, theme toggle, per-Company encrypted credentials. Do not start these. Each is a later child issue.
 
 Built since the slice closed, with their own sections above: the Watchdog and
-Degraded Mode, and the Twilio gateway with both webhooks. Twilio credentials
+Degraded Mode, the Twilio gateway with both webhooks, Voice Confirmation for the
+Monitor and for the Traveller, Fallback lists, the time-zone guard, and the Live
+Board's data layer without a page or a route to reach it. Twilio credentials
 still come from the environment; moving them to encrypted per-Company storage is
 the Settings page child issue (`docs/adr/0001`).
 

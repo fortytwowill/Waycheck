@@ -8,9 +8,9 @@ vitest, real Postgres from Docker Compose (`db-test` service on port 5433, `DATA
 
 | Layer | Scope | Database | Clock |
 |---|---|---|---|
-| Unit | `src/server/domain/**` pure functions | none | `FixedClock` |
+| Unit | `src/server/domain/**` pure functions, and the modules around them that need no database: the clock, the config loader, the logger and the web process's `register` | none | `FixedClock` |
 | Integration | `handleInbound`, job handlers, transitions, repos | real, truncated between tests | `FixedClock`, advanced by hand |
-| End to end | simulator and worker together: full Journey from `JOURNEY` to `ARRIVED` | real | `FixedClock` with the job runner driven by `boss.fetch` in the test |
+| End to end | the inbound path and the real job handlers together: a full Journey from `JOURNEY` to `ARRIVED`, with every text carried by real pg-boss jobs. It calls `handleInbound` directly, the same path `pnpm sim` takes, rather than running the simulator script | real | `FixedClock` with the job runner driven by `boss.fetch` in the test |
 
 Do not sleep in tests. Advance the injected clock and run due jobs explicitly.
 
@@ -51,7 +51,7 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 | Arrival | `ARRIVED` closes; `YES` closes; `NO` alerts Monitor now; silence alerts Monitor after wait, once | integration |
 | outbox | job runs twice, one message sent; gateway fails twice then succeeds; gateway always fails gives `failed` row and error log | integration |
 | durability | stop the worker with a job due, restart, job runs once | integration |
-| full Journey | `JOURNEY` to `ARRIVED` through the simulator | end to end |
+| full Journey | `JOURNEY` to `ARRIVED` through `handleInbound` and real pg-boss jobs | end to end |
 | dev tools guard | startup throws when `NODE_ENV=production` and `DEV_TOOLS_ENABLED=true`; `assertDevTools()` fails for a non-local host; dev routes return 404 when the flag is false | integration |
 | dev isolation | the lint rule fails a file outside `src/dev` that imports from it | lint check |
 | `health` | the three checks, each healthy and unhealthy; a beat exactly at the threshold is fresh, one millisecond past it is stale; a future beat is fresh, not skew to alert on | unit |

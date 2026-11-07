@@ -68,7 +68,7 @@ export async function findAwaitingReply(
 }
 
 /**
- * Records the one re-prompt an unclear reply earns (docs/BACKEND.md:125).
+ * Records the one re-prompt an unclear reply earns (docs/BACKEND.md:152).
  *
  * `reprompted` is not a state, so this is not a transition and invariant 4 is
  * untouched. The update is conditional on the flag still being false, so a

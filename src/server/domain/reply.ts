@@ -1,5 +1,5 @@
 /**
- * Classifies one inbound text. The table is docs/BACKEND.md:82.
+ * Classifies one inbound text. The table is docs/BACKEND.md:109.
  *
  * Matching is exact after normalisation, never by prefix or substring. A
  * destination of "Okotoks" must not read as OK, and "NOPE" must not read as NO,

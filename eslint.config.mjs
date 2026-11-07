@@ -45,8 +45,9 @@ const eslintConfig = defineConfig([
   },
 
   {
-    // Invariant 5: no real SMS outside the Twilio gateway, which does not exist
-    // yet. Invariant: pg-boss is reachable only from the job runner, so handlers
+    // Invariant 5: no real SMS outside the Twilio gateway, which is the two
+    // gateway files ignored below.
+    // Invariant: pg-boss is reachable only from the job runner, so handlers
     // stay plain functions a test can call directly.
     files: ['src/**/*.ts', 'src/**/*.tsx', 'app/**/*.ts', 'app/**/*.tsx', 'scripts/**/*.ts'],
     // The three files each invariant names as the only permitted importer:

@@ -8,10 +8,12 @@ const ZONE = 'America/Edmonton';
  * answers in Company local time, and the bug this file exists to catch is
  * local-time arithmetic that happens to work in UTC.
  *
- * 2026-07-15 is after the 2026-11-01 DST change, so Edmonton is MST (UTC-7).
+ * 2026-07-15 is mid-summer, so Edmonton is MDT (UTC-6) under every tzdata
+ * release. That is why the fixtures sit there: the November rule change that
+ * put Alberta on permanent daylight time cannot move this date.
  */
 describe('parseTime', () => {
-  const now = new Date('2026-07-15T16:00:00.000Z'); // 10:00 MST
+  const now = new Date('2026-07-15T16:00:00.000Z'); // 10:00 MDT
 
   // protects: amendment 2. A driver who texts "3pm" has their Journey declared
   //           instead of burning one of MAX_BAD_INPUT strikes

@@ -138,14 +138,14 @@ export function checkInPrompt(input: { readonly sequence: number; readonly total
 
 /**
  * The one re-prompt an unclear reply earns while a Check-in is awaiting an
- * answer (docs/BACKEND.md:125). A second unclear reply counts as no reply, so
+ * answer (docs/BACKEND.md:152). A second unclear reply counts as no reply, so
  * this text has to make the single word that works unmistakable.
  */
 export function checkInReprompt(): string {
   return 'Waycheck: I did not understand that. Reply OK if you are safe.';
 }
 
-/** An `OK` with nothing awaiting it. Wording fixed by docs/BACKEND.md:127. */
+/** An `OK` with nothing awaiting it. Wording fixed by docs/BACKEND.md:154. */
 export function checkInNoneDue(): string {
   return 'No Check-in is due right now.';
 }

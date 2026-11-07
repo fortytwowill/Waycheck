@@ -7,7 +7,7 @@ Postgres 16 or newer. Drizzle ORM with the `postgres` driver and `drizzle-kit` m
 - Table and column names are `snake_case`. TypeScript fields are `camelCase`.
 - Domain table ids are `uuid` with `default gen_random_uuid()`. Better Auth tables use text ids and arrive later.
 - All timestamps are `timestamptz`. Store UTC. The Company time zone is used only to parse and show times.
-- Phone numbers are stored in E.164 (`+14035550101`). Normalise on the way in, with one function in `src/server/domain/phone.ts`.
+- Phone numbers are stored in E.164 (`+14035550101`). Normalise on the way in, with one function in `src/server/domain/phone.ts`. That function is a documented shortcut: it accepts `+1` North American Numbering Plan numbers only, and moves to a full library when a Company outside the NANP enrols.
 - Every table has `created_at`. Mutable tables also have `updated_at`.
 - Foreign keys use `ON DELETE RESTRICT`. Nothing in the slice deletes rows.
 - Enums are real Postgres enums. Adding a value is a migration.
@@ -23,8 +23,18 @@ CREATE TYPE journey_state     AS ENUM ('declaring', 'ready', 'underway', 'arrive
 CREATE TYPE declaration_step  AS ENUM ('start_point', 'destination', 'departure', 'arrival', 'hands_free');
 CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged');
 CREATE TYPE message_direction AS ENUM ('inbound', 'outbound');
-CREATE TYPE message_status    AS ENUM ('pending', 'sent', 'delivered', 'undelivered', 'failed', 'received');
+CREATE TYPE message_channel   AS ENUM ('sms', 'voice');
+CREATE TYPE message_status    AS ENUM ('pending', 'sending', 'sent', 'delivered', 'undelivered', 'failed', 'received');
 ```
+
+`sending` is the claim state: it marks a send genuinely in flight. A failed
+gateway call returns the row to `pending` so the retry can claim it, and only a
+crash leaves a row stranded in `sending` for the sweep to recover.
+
+`message_channel` exists because the escalation ladder switches channel when a
+text is not confirmed (`SPEC.md` Reliability 2). Two rows for the same alert
+would otherwise be indistinguishable, and the escalation could not tell whether
+the voice rung had already been tried.
 
 ## Tables
 
@@ -107,6 +117,7 @@ CREATE TABLE message_log (
   person_id     uuid REFERENCES person(id),           -- null for unknown senders
   journey_id    uuid REFERENCES journey(id),
   direction     message_direction NOT NULL,
+  channel       message_channel NOT NULL DEFAULT 'sms',  -- every row written before voice existed was a text
   purpose       text NOT NULL,                        -- see BACKEND.md message purposes
   body          text NOT NULL,
   status        message_status NOT NULL,
@@ -120,6 +131,9 @@ CREATE TABLE message_log (
 CREATE UNIQUE INDEX message_log_provider_sid_uniq ON message_log (provider_sid) WHERE provider_sid IS NOT NULL;
 CREATE UNIQUE INDEX message_log_dedupe_key_uniq   ON message_log (dedupe_key)   WHERE dedupe_key   IS NOT NULL;
 CREATE INDEX message_log_pending_idx ON message_log (created_at) WHERE status = 'pending';
+-- Added with the claim state, so the sweep's stranded-claim clause reads an index
+-- instead of scanning the table.
+CREATE INDEX message_log_sending_idx ON message_log (updated_at) WHERE status = 'sending';
 ```
 
 Inbound dedupe: inserting an inbound row with an existing `provider_sid` violates the unique index. The handler treats that as "already processed" and stops.
@@ -221,6 +235,6 @@ These are fictional numbers. Running the seed twice leaves exactly one Company, 
 ## Later (not in the slice)
 
 - Better Auth tables (`user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`). `company` gains a unique `organization_id` linking it to a Better Auth organization.
-- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `approval`, `incident`, `fallback` lists, audit log, retention job.
+- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `approval`, `incident`, an audit log and a retention job. The `fallback` table itself already exists, documented above; what is still missing is the Settings page that manages its rows.
 - Declared sleep and condition answers are sensitive. They get a separate table with a retention timestamp when the Risk Score lands. Declared Weather is not sensitive and stays on `journey`.
 - The Risk Score issue adds `CREATE TYPE weather_condition AS ENUM ('clear', 'rain', 'snow', 'fog_or_smoke', 'ice', 'wind', 'other')`, ordered to match the numbers a Traveller replies with in `BACKEND.md`. It adds `declared_weather weather_condition` and `fetched_weather weather_condition` to `journey`, both nullable because a Journey declared before the weather source answers has neither, plus `weather_verified boolean NOT NULL DEFAULT false` for the fail-closed case in `SPEC.md`. It also adds `weather` and the four other Risk Score steps to the `declaration_step` enum.

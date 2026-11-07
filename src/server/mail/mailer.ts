@@ -5,9 +5,11 @@
  * endpoint through the same four settings
  * (`docs/adr/0009-resend-over-smtp-for-email.md`).
  *
- * Email carries the Undelivered Alert and the outage notices: the messages that
- * exist because an SMS did not arrive. They must not depend on anything the SMS
- * path depends on.
+ * Email carries the Undelivered Alert: the message that exists because an SMS
+ * did not arrive, so it must not depend on anything the SMS path depends on.
+ * Degraded Mode still announces itself by SMS through
+ * `src/server/watchdog/send-direct.ts`; the outage notices move here when an
+ * Admin has an identity to send to.
  */
 
 export interface SendMailInput {

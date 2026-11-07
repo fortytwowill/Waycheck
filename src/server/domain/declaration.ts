@@ -9,7 +9,7 @@ import { classifyReply } from './reply';
  * to the inbound handler, so this module can be read as the answer to a single
  * question: is this answer good, and what do we ask next?
  *
- * Step order and validation are docs/BACKEND.md:147. The five Risk Score
+ * Step order and validation are docs/BACKEND.md:185. The five Risk Score
  * questions are a later issue and deliberately absent.
  */
 

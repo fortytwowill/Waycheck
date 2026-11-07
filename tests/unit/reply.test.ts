@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { classifyReply } from '@/server/domain/reply';
 
 /**
- * Criterion 8: every row of the table at docs/BACKEND.md:82, including lower
+ * Criterion 8: every row of the table at docs/BACKEND.md:109, including lower
  * case, trailing punctuation and the thumbs-up with a variation selector.
  */
 describe('classifyReply', () => {
-  // protects: the exact table in docs/BACKEND.md:82
+  // protects: the exact table in docs/BACKEND.md:109
   // fails_when: a class is dropped or two classes overlap
   // no_claim: says nothing about what any class causes to happen
   it.each([

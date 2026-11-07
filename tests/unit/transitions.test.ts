@@ -23,7 +23,7 @@ import {
  *     are integration concerns in later steps
  */
 
-/** docs/BACKEND.md:97. `null` is "no Journey row yet". */
+/** docs/BACKEND.md:124. `null` is "no Journey row yet". */
 const ALLOWED_JOURNEY: readonly (readonly [JourneyState | null, JourneyState])[] = [
   [null, 'declaring'],
   ['declaring', 'declaring'],
@@ -36,7 +36,7 @@ const ALLOWED_JOURNEY: readonly (readonly [JourneyState | null, JourneyState])[]
   ['underway', 'arrived'],
 ];
 
-/** docs/BACKEND.md:113. */
+/** docs/BACKEND.md:140. */
 const ALLOWED_CHECK_IN: readonly (readonly [CheckInState, CheckInState])[] = [
   ['scheduled', 'prompted'],
   ['prompted', 'confirmed'],

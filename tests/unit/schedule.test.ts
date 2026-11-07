@@ -14,7 +14,7 @@ function offsets(start: Date, durationMinutes: number): number[] {
 }
 
 /**
- * Criterion 7: the worked examples in docs/BACKEND.md:145 and
+ * Criterion 7: the worked examples in docs/BACKEND.md:172 and
  * docs/TESTING.md:45. The 6 h case appears only in the latter.
  */
 describe('checkInDueTimes', () => {
