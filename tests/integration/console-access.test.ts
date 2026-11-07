@@ -1,4 +1,3 @@
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 

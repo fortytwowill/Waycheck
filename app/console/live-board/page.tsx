@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import type { Metadata } from 'next';
 
-import { Alert, Container, Title } from '@mantine/core';
+import { Alert, Container } from '@mantine/core';
 
 import { systemClock } from '@/server/clock';
 import { getConfig } from '@/server/config';

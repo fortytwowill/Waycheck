@@ -1,4 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
+import { systemClock } from '../src/server/clock';
 import { getDb } from '../src/server/db/client';
 import {
   authMember,
@@ -91,7 +92,7 @@ async function main(): Promise<void> {
     // shares the Company's UUID, and two sign-in identities wait for their
     // first magic link — the owner-admin and the Monitor. Sign in with either
     // email and the Console opens with that role. Idempotent by email.
-    const now = new Date();
+    const now = systemClock.now();
     await db
       .insert(authOrganization)
       .values({

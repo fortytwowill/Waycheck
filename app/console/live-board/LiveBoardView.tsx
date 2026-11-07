@@ -1,21 +1,20 @@
 'use client';
 
 import { Alert, Card, Container, Group, Stack, Table, Text, Title } from '@mantine/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { BOARD_STALE_MESSAGE, boardHealth, isBoardStale } from '@/server/domain/live-board';
+import { BOARD_STALE_MESSAGE, boardHealth } from '@/server/domain/live-board';
 
 /**
  * The Live Board (`SPEC.md` Reliability 7): every Journey underway, refreshed
  * every 15 seconds, with truthful staleness and worker-health banners. The
- * staleness and health rules are the tested pure functions in
- * `src/server/domain/live-board.ts` — this component only renders their
- * verdicts.
+ * health rule is the tested pure function in `src/server/domain/live-board.ts`;
+ * staleness here is failure-driven (a failed refresh turns the board grey),
+ * because successes land every 15 seconds by construction. Invariant 6: no
+ * ambient clock — displayed ages come from the server's own timestamps.
  */
 
 const REFRESH_INTERVAL_MS = 15_000;
-/** A refresh older than this turns the board grey, per the same rule. */
-const STALE_AFTER_SEC = 60;
 
 interface BoardRowJson {
   readonly journeyId: string;
@@ -44,15 +43,13 @@ interface BoardJson {
 
 function clockTime(iso: string | null): string {
   if (!iso) return '—';
-  const date = new Date(iso);
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 export function LiveBoardView() {
   const [board, setBoard] = useState<BoardJson | null>(null);
-  const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null);
+  const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
   const [lastRefreshFailed, setLastRefreshFailed] = useState(false);
-  const failureRef = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -60,38 +57,34 @@ export function LiveBoardView() {
       if (!response.ok) throw new Error(`the board answered ${response.status}`);
       const data = (await response.json()) as BoardJson;
       setBoard(data);
-      failureRef.current = false;
+      setLastSuccessAt(data.readAt);
       setLastRefreshFailed(false);
-      setLastRefreshAt(Date.now());
     } catch {
-      failureRef.current = true;
+      // A failed refresh turns the board stale however recent the last success
+      // was — the failure is what the viewer needs to know about.
       setLastRefreshFailed(true);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    const tick = () => {
+      if (!stopped) void refresh();
+    };
+    // The first fetch runs from a timer callback, not the effect body.
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, REFRESH_INTERVAL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [refresh]);
-
-  // The staleness rule re-evaluates on every render tick, so the board greys
-  // itself out the moment the last success passes the threshold, even between
-  // refreshes.
-  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => {
-    const timer = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const lastRefreshAgeSec =
-    lastRefreshAt === null || failureRef.current ? null : Math.max(0, nowSec - Math.floor(lastRefreshAt / 1000));
-  const stale = isBoardStale({ lastRefreshAgeSec, lastRefreshFailed });
 
   const health = board
     ? boardHealth({
         heartbeatAgeSec: board.health.heartbeatAgeSec,
-        staleAfterSec: STALE_AFTER_SEC,
+        staleAfterSec: 60,
         outageOpen: board.health.outageOpen,
       })
     : 'unknown';
@@ -101,9 +94,9 @@ export function LiveBoardView() {
       <Stack gap="md">
         <Title order={2}>Live Board</Title>
 
-        {stale && (
+        {lastRefreshFailed && (
           <Alert color="gray" title={BOARD_STALE_MESSAGE}>
-            The last refresh {lastRefreshFailed ? 'failed' : `was ${lastRefreshAgeSec ?? '?'} seconds ago`}.
+            The last refresh failed. The next attempt is in 15 seconds.
           </Alert>
         )}
 
@@ -173,8 +166,8 @@ export function LiveBoardView() {
 
         <Group justify="flex-end">
           <Text size="xs" c="dimmed">
-            Refreshes every 15 seconds · last success{' '}
-            {lastRefreshAgeSec === null ? 'never' : `${lastRefreshAgeSec}s ago`}
+            Refreshes every 15 seconds
+            {lastSuccessAt ? ` · last success ${clockTime(lastSuccessAt)}` : ' · never succeeded'}
           </Text>
         </Group>
       </Stack>
