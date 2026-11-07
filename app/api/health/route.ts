@@ -20,11 +20,12 @@ export async function GET(): Promise<Response> {
 
   try {
     const { sql, db } = getDb(config.databaseUrl);
-    await sql`select 1`;
-
-    // docs/BACKEND.md: report the age of the newest job heartbeat. Null means
-    // the worker has never written one, which is itself the answer.
-    const beatAt = await readBeat(db, WORKER_PROCESS);
+    // Both reads are independent: one round trip to the database instead of
+    // two. Either failing leaves the process unhealthy (invariant 1).
+    const [, beatAt] = await Promise.all([
+      sql`select 1`,
+      readBeat(db, WORKER_PROCESS),
+    ]);
     const heartbeatAgeSec =
       beatAt === null
         ? null

@@ -1,6 +1,7 @@
 import { createTransport, type Transporter } from 'nodemailer';
 
 import type { Logger } from '../log';
+import { withSpan } from '../tracing';
 import { MailFailedError, type Mailer, type SendMailInput } from './mailer';
 
 /**
@@ -11,6 +12,12 @@ import { MailFailedError, type Mailer, type SendMailInput } from './mailer';
  * logger redacts `password` and `authToken` keys, and nothing here passes them
  * to it anyway.
  */
+
+/** Milliseconds to open the SMTP connection and receive its greeting. */
+const SMTP_CONNECT_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+/** Milliseconds of socket inactivity before a hung exchange is abandoned. */
+const SMTP_SOCKET_TIMEOUT_MS = 30_000;
 
 export interface SmtpMailerOptions {
   readonly host: string;
@@ -33,6 +40,11 @@ export class SmtpMailer implements Mailer {
       host: options.host,
       port: options.port,
       secure: options.secure,
+      // Bounded so a half-open SMTP connection cannot hold an Undelivered
+      // Alert's job past the sweep's recovery window (invariant 1).
+      connectionTimeout: SMTP_CONNECT_TIMEOUT_MS,
+      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       // Mailpit needs no credentials; Resend does. Passing an empty auth object
       // makes nodemailer attempt an empty login, which Mailpit refuses.
       ...(options.user && options.password
@@ -44,19 +56,21 @@ export class SmtpMailer implements Mailer {
   }
 
   async send(input: SendMailInput): Promise<void> {
-    try {
-      await this.#transport.sendMail({
-        from: this.#from,
-        to: input.to,
-        subject: input.subject,
-        text: input.text,
-        ...(input.html ? { html: input.html } : {}),
-      });
+    return withSpan('mailer.send', async () => {
+      try {
+        await this.#transport.sendMail({
+          from: this.#from,
+          to: input.to,
+          subject: input.subject,
+          text: input.text,
+          ...(input.html ? { html: input.html } : {}),
+        });
 
-      this.#log.info('email sent', { to: input.to, subject: input.subject });
-    } catch (error: unknown) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new MailFailedError(`SMTP refused the message: ${reason}`);
-    }
+        this.#log.info('email sent', { to: input.to, subject: input.subject });
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new MailFailedError(`SMTP refused the message: ${reason}`);
+      }
+    });
   }
 }
