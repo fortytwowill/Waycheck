@@ -12,6 +12,10 @@ export async function register(): Promise<void> {
   // config there would pull the database client into a bundle that cannot use it.
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
 
+  const { startTracing } = await import('./src/server/tracing');
+  // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
+  startTracing('web');
+
   const { getConfig } = await import('./src/server/config');
   const config = getConfig();
 

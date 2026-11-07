@@ -1,4 +1,5 @@
 import type { Deps } from '../deps';
+import { withSpan } from '../tracing';
 import type { HandlerRegistry } from './boss';
 import { runArrivalAlert } from './handlers/arrival-alert';
 import { runArrivalPrompt } from './handlers/arrival-prompt';
@@ -19,16 +20,25 @@ import { runReadyExpire } from './handlers/ready-expire';
  * silently in the database for a worker that never listens to it.
  */
 export function createRegistry(deps: Deps): HandlerRegistry {
+  // One span per job run: when tracing is on, a slow or failing handler shows
+  // up as exactly the queue that owns it.
   return {
-    'message.send': (payload) => runMessageSend(deps, payload),
-    'message.sweep': () => runMessageSweep(deps),
-    'message.confirm': (payload) => runMessageConfirm(deps, payload),
-    'declaration.expire': (payload) => runDeclarationExpire(deps, payload),
-    'ready.expire': (payload) => runReadyExpire(deps, payload),
-    'checkin.prompt': (payload) => runCheckInPrompt(deps, payload),
-    'checkin.window': (payload) => runCheckInWindow(deps, payload),
-    'checkin.voice.window': (payload) => runCheckInVoiceWindow(deps, payload),
-    'arrival.prompt': (payload) => runArrivalPrompt(deps, payload),
-    'arrival.alert': (payload) => runArrivalAlert(deps, payload),
+    'message.send': (payload) => withSpan('job message.send', () => runMessageSend(deps, payload)),
+    'message.sweep': () => withSpan('job message.sweep', () => runMessageSweep(deps)),
+    'message.confirm': (payload) =>
+      withSpan('job message.confirm', () => runMessageConfirm(deps, payload)),
+    'declaration.expire': (payload) =>
+      withSpan('job declaration.expire', () => runDeclarationExpire(deps, payload)),
+    'ready.expire': (payload) => withSpan('job ready.expire', () => runReadyExpire(deps, payload)),
+    'checkin.prompt': (payload) =>
+      withSpan('job checkin.prompt', () => runCheckInPrompt(deps, payload)),
+    'checkin.window': (payload) =>
+      withSpan('job checkin.window', () => runCheckInWindow(deps, payload)),
+    'checkin.voice.window': (payload) =>
+      withSpan('job checkin.voice.window', () => runCheckInVoiceWindow(deps, payload)),
+    'arrival.prompt': (payload) =>
+      withSpan('job arrival.prompt', () => runArrivalPrompt(deps, payload)),
+    'arrival.alert': (payload) =>
+      withSpan('job arrival.alert', () => runArrivalAlert(deps, payload)),
   };
 }

@@ -4,6 +4,7 @@ import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
 import { createLogger } from './server/log';
 import { assertTimeZoneAgreement } from './server/tz-guard';
+import { startTracing, withSpan } from './server/tracing';
 import { runWatchdogCycle, type WatchdogDeps } from './server/watchdog/cycle';
 
 /**
@@ -34,6 +35,8 @@ async function pingDeadman(url: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
+  startTracing('watchdog');
   const config = getConfig();
   const { db, close } = getDb(config.databaseUrl);
   const log = createLogger(
@@ -67,14 +70,18 @@ async function main(): Promise<void> {
 
   const tick = async (): Promise<void> => {
     if (stopping) return;
-    try {
-      await runWatchdogCycle(deps);
-    } catch (error: unknown) {
-      // A cycle that throws means the Watchdog itself is broken. It keeps
-      // ticking rather than exiting: a Watchdog that quits on one bad cycle
-      // leaves nobody watching, which is worse than a logged error.
-      log.error('watchdog: the cycle failed', { error });
-    }
+    // One span per cycle: a Watchdog that slows down or fails every pass is a
+    // latency spike or an error rate on this span, not a silent drift.
+    return withSpan('watchdog.cycle', async () => {
+      try {
+        await runWatchdogCycle(deps);
+      } catch (error: unknown) {
+        // A cycle that throws means the Watchdog itself is broken. It keeps
+        // ticking rather than exiting: a Watchdog that quits on one bad cycle
+        // leaves nobody watching, which is worse than a logged error.
+        log.error('watchdog: the cycle failed', { error });
+      }
+    });
   };
 
   await tick();

@@ -6,6 +6,7 @@ import type { Deps } from './server/deps';
 import { createGateway } from './server/gateway/create-gateway';
 import { createMailer } from './server/mail/create-mailer';
 import { assertTimeZoneAgreement } from './server/tz-guard';
+import { startTracing } from './server/tracing';
 import { startBoss } from './server/jobs/boss';
 import { createRegistry } from './server/jobs/registry';
 import { createLogger } from './server/log';
@@ -23,6 +24,8 @@ import { createLogger } from './server/log';
 const MS_PER_SECOND = 1000;
 
 async function main(): Promise<void> {
+  // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
+  startTracing('worker');
   const config = getConfig();
   const { db, close } = getDb(config.databaseUrl);
   const log = createLogger(

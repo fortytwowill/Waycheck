@@ -36,6 +36,7 @@ src/server/
   web-deps.ts          builds those Deps for the web process
   outbox.ts            the one outbox write: a pending row and its send job
   tz-guard.ts          refuses to start when two processes disagree on an offset
+  tracing.ts           env-gated OpenTelemetry spans (job, gateway, mailer, watchdog)
   db/
     schema.ts          Drizzle tables (see DATABASE.md)
     client.ts          postgres client factory
