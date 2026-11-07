@@ -66,7 +66,7 @@ describe('the rows', () => {
   it('lists a Journey underway with its people and its times', async () => {
     const active = await underwayJourney();
 
-    const board = await readLiveBoard(harness.db, NOW);
+    const board = await readLiveBoard(harness.db, NOW, fixture.company.id);
 
     expect(board.rows).toHaveLength(1);
     expect(board.rows[0]).toMatchObject({
@@ -91,7 +91,7 @@ describe('the rows', () => {
       .set({ state: 'arrived', arrivedAt: NOW, closeReason: 'arrived' })
       .where(eq(journey.id, active.id));
 
-    expect((await readLiveBoard(harness.db, NOW)).rows).toEqual([]);
+    expect((await readLiveBoard(harness.db, NOW, fixture.company.id)).rows).toEqual([]);
   });
 
   it('separates the last answered Check-in from the next one due', async () => {
@@ -118,7 +118,7 @@ describe('the rows', () => {
       },
     ]);
 
-    const [row] = (await readLiveBoard(harness.db, NOW)).rows;
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
     expect(row?.lastCheckInAt).toEqual(answeredAt);
     // The earliest still scheduled, not the earliest of all.
     expect(row?.nextCheckInDueAt).toEqual(nextDue);
@@ -139,7 +139,7 @@ describe('the rows', () => {
       { journeyId: active.id, seq: 2, total: 2, dueAt: NOW, state: 'prompted' },
     ]);
 
-    const [row] = (await readLiveBoard(harness.db, NOW)).rows;
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
     expect(row?.flaggedCount).toBe(1);
     // A Check-in waiting for a keypress is prompted, not flagged, and must not
     // be shown in red before T2 decides.
@@ -174,7 +174,7 @@ describe('the rows', () => {
       await harness.db.update(messageLog).set({ status }).where(eq(messageLog.id, row.id));
     }
 
-    const [row] = (await readLiveBoard(harness.db, NOW)).rows;
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
     expect(row?.undeliveredAlertCount).toBe(2);
   });
 });
@@ -183,7 +183,7 @@ describe('the health banner', () => {
   it('reports the heartbeat age in seconds', async () => {
     await recordBeat(harness.db, WORKER_PROCESS, new Date(NOW.getTime() - 12_000));
 
-    const board = await readLiveBoard(harness.db, NOW);
+    const board = await readLiveBoard(harness.db, NOW, fixture.company.id);
 
     expect(board.health.heartbeatAgeSec).toBe(12);
     expect(board.health.outageOpen).toBe(false);
@@ -191,7 +191,7 @@ describe('the health banner', () => {
   });
 
   it('reports a missing heartbeat as null rather than as fresh', async () => {
-    const board = await readLiveBoard(harness.db, NOW);
+    const board = await readLiveBoard(harness.db, NOW, fixture.company.id);
 
     expect(board.health.heartbeatAgeSec).toBeNull();
   });
@@ -200,7 +200,7 @@ describe('the health banner', () => {
     const since = new Date(NOW.getTime() - 5 * MS_PER_MINUTE);
     await openOutage(harness.db, 'worker_heartbeat_stale', since);
 
-    const board = await readLiveBoard(harness.db, NOW);
+    const board = await readLiveBoard(harness.db, NOW, fixture.company.id);
 
     expect(board.health.outageOpen).toBe(true);
     expect(board.health.outageSince).toEqual(since);

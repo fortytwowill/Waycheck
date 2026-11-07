@@ -24,6 +24,8 @@ const secondsSchema = z.coerce
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).optional(),
+  /** Better Auth signing secret. Required in production; dev gets a per-boot random. */
+  BETTER_AUTH_SECRET: z.string().min(32).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
   DATABASE_URL: z.string({ error: 'is required' }).min(1, { error: 'is required' }),
   DATABASE_URL_TEST: z.string().min(1).optional(),
@@ -172,6 +174,7 @@ const MAIL_DEFAULTS = {
 
 export interface Config {
   readonly nodeEnv: 'development' | 'test' | 'production';
+  readonly betterAuthSecret: string | undefined;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly databaseUrl: string;
   readonly databaseUrlTest: string | undefined;
@@ -288,6 +291,7 @@ export function loadConfig(env: RawEnv): Config {
     smtpPassword: value.SMTP_PASSWORD,
     mailFrom: value.MAIL_FROM ?? MAIL_DEFAULTS.MAIL_FROM,
     operatorEmail: value.OPERATOR_EMAIL,
+    betterAuthSecret: value.BETTER_AUTH_SECRET,
   };
 }
 

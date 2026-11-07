@@ -391,6 +391,120 @@ export type MessageChannel = (typeof messageChannel.enumValues)[number];
 export type PersonRole = (typeof personRole.enumValues)[number];
 export type ConsentStatus = (typeof consentStatus.enumValues)[number];
 
+/**
+ * Console identity tables, managed by Better Auth (`docs/adr/0004`): each
+ * Company is one Better Auth organization, and Admin, Monitor and Approver are
+ * its member roles. Console users are separate from `person` rows — Travellers
+ * have no login and never appear here. An organization's `id` is the Company's
+ * UUID, which makes Company ↔ organization a deterministic one-to-one.
+ */
+
+/** A console user, created when they first sign in with a magic link. */
+export const authUser = pgTable('auth_user', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  image: text('image'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+}, (t) => [uniqueIndex('auth_user_email_uniq').on(t.email)]);
+
+export const authSession = pgTable('auth_session', {
+  id: text('id').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  /** The cookie value the role gate looks up. */
+  token: text('token').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  userId: text('user_id')
+    .notNull()
+    .references(() => authUser.id, { onDelete: 'cascade' }),
+  /** Set by the organization plugin's "switch active Company". */
+  activeOrganizationId: text('active_organization_id'),
+}, (t) => [uniqueIndex('auth_session_token_uniq').on(t.token)]);
+
+export const authAccount = pgTable('auth_account', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull(),
+  providerId: text('provider_id').notNull(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => authUser.id, { onDelete: 'cascade' }),
+  accessToken: text('access_token'),
+  refreshToken: text('refresh_token'),
+  idToken: text('id_token'),
+  accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
+  refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
+  scope: text('scope'),
+  password: text('password'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+}, (t) => [uniqueIndex('auth_account_provider_uniq').on(t.providerId, t.accountId)]);
+
+export const authVerification = pgTable('auth_verification', {
+  id: text('id').primaryKey(),
+  identifier: text('identifier').notNull(),
+  value: text('value').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+});
+
+/**
+ * One per Company. The id equals the Company's UUID (`docs/adr/0004`), so the
+ * role gate maps a member straight onto `readLiveBoard`'s Company scope.
+ */
+export const authOrganization = pgTable('auth_organization', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull(),
+  logo: text('logo'),
+  metadata: text('metadata'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  /** Nullable: Better Auth never writes it here. */
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+}, (t) => [uniqueIndex('auth_organization_slug_uniq').on(t.slug)]);
+
+/** Console roles live in `role` as Better Auth stores them: `owner`, `admin`, `monitor`, `approver`, or `member`. */
+export const authMember = pgTable('auth_member', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id')
+    .notNull()
+    .references(() => authOrganization.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => authUser.id, { onDelete: 'cascade' }),
+  role: text('role').notNull().default('member'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+}, (t) => [
+  uniqueIndex('auth_member_org_user_uniq').on(t.organizationId, t.userId),
+  index('auth_member_user_idx').on(t.userId),
+]);
+
+export const authInvitation = pgTable('auth_invitation', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id')
+    .notNull()
+    .references(() => authOrganization.id, { onDelete: 'cascade' }),
+  email: text('email').notNull(),
+  role: text('role'),
+  status: text('status').notNull().default('pending'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  inviterId: text('inviter_id')
+    .notNull()
+    .references(() => authUser.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  /** Nullable: Better Auth never writes it here. */
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+});
+
+export type AuthUser = typeof authUser.$inferSelect;
+export type AuthSession = typeof authSession.$inferSelect;
+export type AuthMember = typeof authMember.$inferSelect;
+
 /** Every table, for the truncate helper tests use between cases. */
 export const allTables = [
   messageLog,
@@ -402,4 +516,11 @@ export const allTables = [
   outage,
   heartbeat,
   tzBaseline,
+  authSession,
+  authAccount,
+  authVerification,
+  authMember,
+  authOrganization,
+  authInvitation,
+  authUser,
 ] as const;

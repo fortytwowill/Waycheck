@@ -1,6 +1,13 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '../src/server/db/client';
-import { company, fallback, person } from '../src/server/db/schema';
+import {
+  authMember,
+  authOrganization,
+  authUser,
+  company,
+  fallback,
+  person,
+} from '../src/server/db/schema';
 
 /**
  * Idempotent seed: one Company, one Monitor, one Traveller and one Fallback, per
@@ -78,6 +85,51 @@ async function main(): Promise<void> {
             updatedAt: sql`now()`,
           },
         });
+    }
+
+    // The Console's identity bootstrap (`docs/adr/0004`): the organization
+    // shares the Company's UUID, and two sign-in identities wait for their
+    // first magic link — the owner-admin and the Monitor. Sign in with either
+    // email and the Console opens with that role. Idempotent by email.
+    const now = new Date();
+    await db
+      .insert(authOrganization)
+      .values({
+        id: seededCompany.id,
+        name: COMPANY.name,
+        slug: 'test-co',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: authOrganization.id });
+
+    const consoleUsers = [
+      { id: 'auth-owner-test-co', email: 'owner@example.com', name: 'Test Co Owner', role: 'owner' },
+      { id: 'auth-monitor-test-co', email: 'monitor@example.com', name: MONITOR.name, role: 'monitor' },
+    ] as const;
+    for (const who of consoleUsers) {
+      await db
+        .insert(authUser)
+        .values({
+          id: who.id,
+          name: who.name,
+          email: who.email,
+          emailVerified: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing({ target: authUser.email });
+
+      await db
+        .insert(authMember)
+        .values({
+          id: `member-${who.id}`,
+          organizationId: seededCompany.id,
+          userId: who.id,
+          role: who.role,
+          createdAt: now,
+        })
+        .onConflictDoNothing({ target: [authMember.organizationId, authMember.userId] });
     }
 
     // The Fallback list, so the escalation ladder has somebody to try after the

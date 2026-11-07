@@ -50,6 +50,20 @@
       "when": 1794060542685,
       "tag": "0006_chunky_omega_sentinel",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794074429784,
+      "tag": "0007_square_skreet",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794075377592,
+      "tag": "0008_smiling_exodus",
+      "breakpoints": true
     }
   ]
 }

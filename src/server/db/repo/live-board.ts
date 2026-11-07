@@ -92,7 +92,7 @@ function toDateOrNull(value: RawTimestamp | null): Date | null {
   return value === null ? null : toDate(value);
 }
 
-async function readRows(exec: Executor): Promise<readonly BoardRow[]> {
+async function readRows(exec: Executor, companyId: string): Promise<readonly BoardRow[]> {
   const rows = await exec.execute<{
     journey_id: string;
     traveller_name: string;
@@ -131,6 +131,7 @@ async function readRows(exec: Executor): Promise<readonly BoardRow[]> {
     join person t on t.id = j.traveller_id
     join person m on m.id = j.monitor_id
     where j.state = 'underway'
+      and j.company_id = ${companyId}
     order by j.started_at asc
   `);
 
@@ -154,9 +155,19 @@ async function readRows(exec: Executor): Promise<readonly BoardRow[]> {
  * The whole board. `now` is injected (invariant 6), so the heartbeat age is
  * measured against the caller's clock rather than the database's.
  */
-export async function readLiveBoard(exec: Executor, now: Date): Promise<LiveBoard> {
+/**
+ * The whole board for one Company. `companyId` scopes every row: a Monitor of
+ * Company A must never see Company B's Travellers, phones or Journeys. `now`
+ * is injected (invariant 6), so the heartbeat age is measured against the
+ * caller's clock rather than the database's.
+ */
+export async function readLiveBoard(
+  exec: Executor,
+  now: Date,
+  companyId: string,
+): Promise<LiveBoard> {
   const [rows, beatAt, outage] = await Promise.all([
-    readRows(exec),
+    readRows(exec, companyId),
     readBeat(exec, WORKER_PROCESS),
     findOpenOutage(exec),
   ]);
