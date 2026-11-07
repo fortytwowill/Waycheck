@@ -4,5 +4,6 @@
 # Vitest, runs the test suite through.
 allowBuilds:
   esbuild: true
+  protobufjs: true
 minimumReleaseAgeExclude:
   - twilio@6.3.0

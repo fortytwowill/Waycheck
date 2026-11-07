@@ -26,8 +26,10 @@
   },
   "dependencies": {
     "@mantine/core": "9.7.5",
-    "@mantine/hooks": "9.7.5",
     "@mantine/notifications": "9.7.5",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.301.0",
+    "@opentelemetry/sdk-node": "^0.301.0",
     "drizzle-orm": "0.45.4",
     "next": "16.4.5",
     "nodemailer": "10.3.1",
