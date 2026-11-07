@@ -159,6 +159,15 @@ const WATCHDOG_DEFAULTS = {
   JOB_OVERDUE_GRACE_MIN: 5,
 } as const;
 
+/**
+ * Bug report flood control (`SPEC.md` UI): at most five reports per IP per
+ * ten minutes, counted from the stored rows. The screenshot cap bounds the
+ * decoded image a report may carry.
+ */
+export const BUG_REPORT_RATE_LIMIT_MAX = 5;
+export const BUG_REPORT_RATE_WINDOW_MIN = 10;
+export const BUG_REPORT_SCREENSHOT_MAX_BYTES = 2 * 1024 * 1024;
+
 /** Defaults for email and the delivery wait. */
 const MAIL_DEFAULTS = {
   /**

@@ -100,5 +100,7 @@ A Flagged Check-in stays flagged with nobody acting on it. Give the Monitor:
 
 ## Not planned yet
 
-Reports (C5), Bug Report footer, theme toggle, PIN against sender spoofing,
+Reports (C5), theme toggle, PIN against sender spoofing,
 Road Conditions sources beyond the mock — each needs its own issue after C4.
+The Bug Report footer shipped with Console slice 1 (`POST /api/bug-reports`,
+5 per IP per 10 minutes, stored in `bug_report` and emailed to the operator).

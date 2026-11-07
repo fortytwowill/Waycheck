@@ -64,6 +64,13 @@
       "when": 1794075377592,
       "tag": "0008_smiling_exodus",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794077118716,
+      "tag": "0009_solid_victor_mancha",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core';
 import type { Metadata } from 'next';
 import { JetBrains_Mono, Outfit } from 'next/font/google';
 import type { ReactNode } from 'react';
+import { BugReportFooter } from '@/components/bug-report-footer';
 import { Providers } from './providers';
 
 const outfit = Outfit({
@@ -36,7 +37,10 @@ export default function RootLayout({ children }: RootLayoutProps) {
         <ColorSchemeScript />
       </head>
       <body className={`${outfit.variable} ${jetBrainsMono.variable}`}>
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <BugReportFooter />
+        </Providers>
       </body>
     </html>
   );

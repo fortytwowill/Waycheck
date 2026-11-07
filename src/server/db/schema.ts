@@ -505,6 +505,30 @@ export type AuthUser = typeof authUser.$inferSelect;
 export type AuthSession = typeof authSession.$inferSelect;
 export type AuthMember = typeof authMember.$inferSelect;
 
+/**
+ * A bug report from the Console footer (`SPEC.md` UI). Stored, then emailed to
+ * the operator — the email is the notification, the row is the record, so a
+ * report survives even when no operator address is configured.
+ */
+export const bugReport = pgTable('bug_report', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  description: text('description').notNull(),
+  /** The Console route the report was filed from. */
+  route: text('route').notNull(),
+  userAgent: text('user_agent'),
+  /** Base64 PNG/JPEG, capped at `BUG_REPORT_SCREENSHOT_MAX_BYTES`. */
+  screenshotBase64: text('screenshot_base64'),
+  /** The Better Auth user, when the reporter was signed in. */
+  reporterUserId: text('reporter_user_id').references(() => authUser.id, {
+    onDelete: 'set null',
+  }),
+  /** Raw client IP, for the rate limit and for tracing a flood. */
+  ipAddress: text('ip_address').notNull(),
+  createdAt,
+});
+
+export type BugReport = typeof bugReport.$inferSelect;
+
 /** Every table, for the truncate helper tests use between cases. */
 export const allTables = [
   messageLog,
@@ -515,6 +539,7 @@ export const allTables = [
   company,
   outage,
   heartbeat,
+  bugReport,
   tzBaseline,
   authSession,
   authAccount,
