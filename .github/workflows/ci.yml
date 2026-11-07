@@ -1,8 +1,9 @@
 name: CI
 
-# The three gates CLAUDE.md requires before work is called done, run on every
-# push and pull request so a green working tree on one machine is not the only
-# evidence. The integration tests need a real Postgres, so one runs as a service.
+# The three gates CLAUDE.md requires before work is called done, plus the
+# coverage floor and a production build, run on every push and pull request so a
+# green working tree on one machine is not the only evidence. The integration
+# tests need a real Postgres, so one runs as a service.
 
 on:
   push:
@@ -66,3 +67,11 @@ jobs:
       # The 80% floor on src/server/domain from docs/BUILD-PLAN.md. vitest exits
       # non-zero when the threshold is missed, so this is the gate, not a report.
       - run: pnpm exec vitest run --coverage
+
+      # None of the gates above compile the Next.js app, so a broken route
+      # export or server and client boundary would reach main unnoticed. Built
+      # with NODE_ENV=production, which is also what proves invariant 9: startup
+      # refuses production with the development tools enabled.
+      - run: pnpm build
+        env:
+          NODE_ENV: production
