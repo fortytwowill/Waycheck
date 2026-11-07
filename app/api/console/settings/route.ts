@@ -155,7 +155,6 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const now = systemClock.now();
   const [inserted] = await db
     .insert(person)
     .values({

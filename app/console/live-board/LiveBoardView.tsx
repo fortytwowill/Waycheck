@@ -1,6 +1,6 @@
 'use client';
 
-import { Alert, Button, Card, Container, Group, Image, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { Button, Card, Container, Group, Image, Indicator, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -150,28 +150,40 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
           </Group>
         </Group>
 
-        {lastRefreshFailed && (
-          <Alert color="gray" title={BOARD_STALE_MESSAGE}>
-            The last refresh failed. The next attempt is in 15 seconds.
-          </Alert>
-        )}
-
-        <Alert
-          color={health === 'healthy' ? 'green' : health === 'degraded' ? 'orange' : 'gray'}
-          title={
-            health === 'healthy'
-              ? 'Monitoring healthy'
-              : health === 'degraded'
-                ? 'Monitoring degraded'
-                : 'Monitoring status unknown'
-          }
-        >
-          {board
-            ? `The worker last beat ${board.health.heartbeatAgeSec ?? '?'}s ago${
-                board.health.outageOpen ? ' · an outage is open' : ''
-              }.`
-            : 'Waiting for the first refresh.'}
-        </Alert>
+        {/* Health status bar: flag left, worker beat right — same line as the
+            countdown under the table. */}
+        <Group justify="space-between" align="center" px="sm">
+          <Group gap="xs" align="center">
+            <Indicator
+              color={health === 'healthy' ? 'green' : health === 'degraded' ? 'orange' : 'gray'}
+              size={8}
+            >
+              <Text size="xs" fw={500}>
+                {health === 'healthy'
+                  ? 'Monitoring healthy'
+                  : health === 'degraded'
+                    ? 'Monitoring degraded'
+                    : 'Monitoring status unknown'}
+              </Text>
+            </Indicator>
+            {board?.health.outageOpen && (
+              <Text size="xs" c="orange">
+                · outage open
+              </Text>
+            )}
+            {lastRefreshFailed && (
+              <Text size="xs" c="red">
+                · {BOARD_STALE_MESSAGE}
+              </Text>
+            )}
+          </Group>
+          <Group gap="xs" align="center">
+            <Text size="xs" c="dimmed">refresh in {String(secondsToRefresh)}s</Text>
+            <Text size="xs" c="dimmed">
+              · worker last beat {String(board?.health.heartbeatAgeSec ?? '?')}s ago
+            </Text>
+          </Group>
+        </Group>
 
         <Card withBorder p="md">
           <Group justify="space-between" align="center" mb="sm">
@@ -238,8 +250,7 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
 
         <Group justify="flex-end">
           <Text size="xs" c="dimmed">
-            Auto-refresh in {String(secondsToRefresh)}s
-            {lastSuccessAt ? ` · last success ${clockTime(lastSuccessAt)}` : ' · never succeeded'}
+            {lastSuccessAt ? `last success ${clockTime(lastSuccessAt)}` : 'never succeeded'}
           </Text>
         </Group>
       </Stack>
