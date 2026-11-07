@@ -1,4 +1,4 @@
-import { and, asc, eq, notExists } from 'drizzle-orm';
+import { and, asc, eq, notExists, sql } from 'drizzle-orm';
 
 import type { Executor } from '../client';
 import { company, fallback, person, type Company, type Person } from '../schema';
@@ -122,4 +122,87 @@ export async function findFallbackAt(
     .where(and(eq(fallback.companyId, companyId), eq(fallback.position, position)));
 
   return row;
+}
+
+/**
+ * Appends a person to the Company's Fallback list at the first free position.
+ * The fallback row and its position are one write (invariant 2 logic applied
+ * to configuration: the list never shows a gap mid-write).
+ */
+export async function appendFallback(
+  exec: Executor,
+  companyId: string,
+  personId: string,
+): Promise<void> {
+  const [row] = await exec
+    .select({ max: sql<number>`coalesce(max(${fallback.position}), 0)::int` })
+    .from(fallback)
+    .where(eq(fallback.companyId, companyId));
+  const next = (row?.max ?? 0) + 1;
+  await exec
+    .insert(fallback)
+    .values({ companyId, personId, position: next })
+    .onConflictDoUpdate({
+      target: [fallback.companyId, fallback.position],
+      set: { personId, updatedAt: sql`now()` },
+    });
+}
+
+/** Removes a person from the Fallback list and closes the gap left behind. */
+export async function removeFallback(exec: Executor, companyId: string, personId: string): Promise<void> {
+  const rows = await exec
+    .select({ position: fallback.position })
+    .from(fallback)
+    .innerJoin(person, eq(person.id, fallback.personId))
+    .where(and(eq(fallback.companyId, companyId), eq(person.id, personId)));
+  if (rows.length === 0) return;
+
+  await exec
+    .delete(fallback)
+    .where(and(eq(fallback.companyId, companyId), eq(fallback.personId, personId)));
+
+  // Close the gap: rewrite positions 1..n in the surviving order.
+  const remaining = await exec
+    .select({ id: fallback.id, position: fallback.position })
+    .from(fallback)
+    .where(eq(fallback.companyId, companyId))
+    .orderBy(asc(fallback.position));
+  let next = 1;
+  for (const row of remaining) {
+    if (row.position !== next) {
+      await exec.update(fallback).set({ position: next }).where(eq(fallback.id, row.id));
+    }
+    next += 1;
+  }
+}
+
+/**
+ * Rewrites the whole list order (the Settings page's up/down buttons).
+ * Two-phase: positions are flipped negative first, so the unique
+ * (companyId, position) index never rejects a swap mid-write.
+ */
+export async function reorderFallbacks(
+  exec: Executor,
+  companyId: string,
+  orderedPersonIds: readonly string[],
+): Promise<void> {
+  // Two-phase with a large offset: the table checks position > 0, so
+  // negatives are illegal — shuffle rows to a high band first, then settle.
+  const OFFSET = 1_000_000;
+  let scratch = OFFSET;
+  for (const personId of orderedPersonIds) {
+    await exec
+      .update(fallback)
+      .set({ position: scratch })
+      .where(and(eq(fallback.companyId, companyId), eq(fallback.personId, personId)));
+    scratch += 1;
+  }
+  let position = 1;
+  for (const personId of orderedPersonIds) {
+    await exec
+      .update(fallback)
+      .set({ position })
+      .where(and(eq(fallback.companyId, companyId), eq(fallback.personId, personId)));
+    position += 1;
+  }
 }

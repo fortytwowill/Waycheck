@@ -26,6 +26,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).optional(),
   /** Better Auth signing secret. Required in production; dev gets a per-boot random. */
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
+  /** AES key material for per-Company credential storage (ADR 0001). */
+  WAYCHECK_CREDENTIALS_KEY: z.string().min(16).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
   DATABASE_URL: z.string({ error: 'is required' }).min(1, { error: 'is required' }),
   DATABASE_URL_TEST: z.string().min(1).optional(),
@@ -207,6 +209,7 @@ export interface Config {
   readonly voiceReplyWindowMin: number;
   readonly smtpHost: string | undefined;
   readonly smtpPort: number;
+  readonly credentialsKey: string | undefined;
   readonly smtpSecure: boolean;
   readonly smtpUser: string | undefined;
   readonly smtpPassword: string | undefined;
@@ -301,6 +304,7 @@ export function loadConfig(env: RawEnv): Config {
     mailFrom: value.MAIL_FROM ?? MAIL_DEFAULTS.MAIL_FROM,
     operatorEmail: value.OPERATOR_EMAIL,
     betterAuthSecret: value.BETTER_AUTH_SECRET,
+    credentialsKey: value.WAYCHECK_CREDENTIALS_KEY,
   };
 }
 

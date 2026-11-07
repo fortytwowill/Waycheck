@@ -43,5 +43,5 @@ export default async function LiveBoardPage() {
     );
   }
 
-  return <LiveBoardView />;
+  return <LiveBoardView canManage={access.role === 'owner' || access.role === 'admin'} />;
 }

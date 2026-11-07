@@ -13,7 +13,12 @@ import { authMember, authSession } from '../db/schema';
  */
 
 export type BoardAccess =
-  | { readonly allowed: true; readonly companyId: string; readonly userId: string }
+  | {
+      readonly allowed: true;
+      readonly companyId: string;
+      readonly userId: string;
+      readonly role: string;
+    }
   | {
       readonly allowed: false;
       readonly reason: 'no_session' | 'expired' | 'no_organization' | 'forbidden';
@@ -79,5 +84,31 @@ export async function resolveBoardAccess(
     allowed: true,
     companyId: membership.organizationId,
     userId: session.userId,
+    role: membership.role,
   };
+}
+
+/** Roles that may manage Company configuration: credentials and contacts. */
+const ADMIN_ROLES: Record<string, true> = { owner: true, admin: true };
+
+export type SettingsAccess =
+  | { readonly allowed: true; readonly companyId: string; readonly userId: string }
+  | {
+      readonly allowed: false;
+      readonly reason: 'no_session' | 'expired' | 'no_organization' | 'forbidden';
+    };
+
+/**
+ * The Settings gate: stricter than the board — configuration (credentials,
+ * contacts, fallbacks) is an Admin-and-owner surface. Monitors are refused.
+ */
+export async function resolveSettingsAccess(
+  exec: Executor,
+  sessionToken: string | undefined,
+  now: Date,
+): Promise<SettingsAccess> {
+  const board = await resolveBoardAccess(exec, sessionToken, now);
+  if (!board.allowed) return board;
+  if (!ADMIN_ROLES[board.role]) return { allowed: false, reason: 'forbidden' };
+  return { allowed: true, companyId: board.companyId, userId: board.userId };
 }

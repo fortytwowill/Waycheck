@@ -549,3 +549,22 @@ export const allTables = [
   authInvitation,
   authUser,
 ] as const;
+
+/**
+ * Per-Company messaging credentials (`docs/adr/0001`): the Company supplies its
+ * own Twilio account, stored encrypted at rest and never rendered back after
+ * saving. The auth token is sealed with AES-256-GCM under
+ * `WAYCHECK_CREDENTIALS_KEY` before it touches this table.
+ */
+export const companyCredential = pgTable('company_credential', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => company.id, { onDelete: 'cascade' }),
+  twilioAccountSid: text('twilio_account_sid').notNull(),
+  twilioAuthTokenEncrypted: text('twilio_auth_token_encrypted').notNull(),
+  twilioFromNumber: text('twilio_from_number').notNull(),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+});
+
+export type CompanyCredential = typeof companyCredential.$inferSelect;

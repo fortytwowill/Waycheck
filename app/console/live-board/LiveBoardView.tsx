@@ -2,21 +2,21 @@
 
 import { Alert, Button, Card, Container, Group, Image, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { BOARD_STALE_MESSAGE, boardHealth } from '@/server/domain/live-board';
 import { ThemeToggle } from '@/components/theme-toggle';
+import Link from 'next/link';
 
 /**
  * The Live Board (`SPEC.md` Reliability 7): every Journey underway, refreshed
- * every 15 seconds, with truthful staleness and worker-health banners. The
- * health rule is the tested pure function in `src/server/domain/live-board.ts`;
- * staleness here is failure-driven (a failed refresh turns the board grey),
- * because successes land every 15 seconds by construction. Invariant 6: no
- * ambient clock — displayed ages come from the server's own timestamps.
+ * every 15 seconds by one scheduler that both the timer and the manual button
+ * go through — a manual refresh clears the pending timer, fetches, and
+ * restarts the countdown, exactly as a timed refresh would.
  */
 
-const REFRESH_INTERVAL_MS = 15_000;
+const REFRESH_INTERVAL_SEC = 15;
+const REFRESH_INTERVAL_MS = REFRESH_INTERVAL_SEC * 1000;
 
 interface BoardRowJson {
   readonly journeyId: string;
@@ -48,11 +48,12 @@ function clockTime(iso: string | null): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function LiveBoardView() {
+export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
   const [board, setBoard] = useState<BoardJson | null>(null);
   const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
   const [lastRefreshFailed, setLastRefreshFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [secondsToRefresh, setSecondsToRefresh] = useState(REFRESH_INTERVAL_SEC);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -69,23 +70,47 @@ export function LiveBoardView() {
       setLastRefreshFailed(true);
     } finally {
       setRefreshing(false);
+      // One scheduler: every refresh (timed or manual) restarts the countdown
+      // and the interval, so the two can never drift apart.
+      setSecondsToRefresh(REFRESH_INTERVAL_SEC);
+      clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => void refreshRef.current(), REFRESH_INTERVAL_MS);
     }
   }, []);
 
+  // Stable identity for the interval; refresh reads it so the interval always
+  // calls the latest refresh without a circular dependency. The mirror write
+  // is external-system sync in an effect, not render work.
+  const refreshRef = useRef(refresh);
+  const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
   useEffect(() => {
-    let stopped = false;
-    const tick = () => {
-      if (!stopped) void refresh();
-    };
-    // The first fetch runs from a timer callback, not the effect body.
-    const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, REFRESH_INTERVAL_MS);
-    return () => {
-      stopped = true;
-      clearTimeout(first);
-      clearInterval(timer);
-    };
+    refreshRef.current = refresh;
   }, [refresh]);
+
+  // The first fetch runs from a timer callback, not the effect body; the
+  // interval is the scheduler and the manual button restarts it — one system.
+  useEffect(() => {
+    timerRef.current = setInterval(() => void refreshRef.current(), REFRESH_INTERVAL_MS);
+    const first = setTimeout(() => void refreshRef.current(), 0);
+    return () => {
+      clearInterval(timerRef.current);
+      clearTimeout(first);
+    };
+  }, []);
+
+  // Visible countdown between refreshes; ticks only — resets happen inside the
+  // refresh itself, so timer and button share one scheduler.
+  useEffect(() => {
+    const ticker = setInterval(() => {
+      setSecondsToRefresh((sec) => Math.max(0, sec - 1));
+    }, 1000);
+    return () => clearInterval(ticker);
+  }, []);
+
+  const manualRefresh = useCallback(() => {
+    if (!refreshing) void refresh();
+  }, [refreshing, refresh]);
 
   const health = board
     ? boardHealth({
@@ -111,19 +136,17 @@ export function LiveBoardView() {
             <Title order={2}>Live Board</Title>
           </Group>
           <Group gap="sm">
-            <ThemeToggle />
-            <Tooltip label="Refresh now">
+            {canManage && (
               <Button
-                variant="default"
+                variant="light"
                 size="compact-sm"
-                aria-label="Refresh the Live Board now"
-                leftSection={<RefreshCw size={14} />}
-                loading={refreshing}
-                onClick={() => void refresh()}
+                component={Link}
+                href="/console/settings"
               >
-                Refresh
+                Settings
               </Button>
-            </Tooltip>
+            )}
+            <ThemeToggle />
           </Group>
         </Group>
 
@@ -151,6 +174,22 @@ export function LiveBoardView() {
         </Alert>
 
         <Card withBorder p="md">
+          <Group justify="space-between" align="center" mb="sm">
+            <Text fw={500}>Underway Journeys</Text>
+            <Tooltip label={`Refresh now — next auto-refresh in ${String(secondsToRefresh)}s`}>
+              <Button
+                variant="filled"
+                color="blue"
+                size="compact-sm"
+                px={8}
+                aria-label={`Refresh the board now; auto-refresh in ${String(secondsToRefresh)} seconds`}
+                loading={refreshing}
+                onClick={() => void manualRefresh()}
+              >
+                <RefreshCw size={14} />
+              </Button>
+            </Tooltip>
+          </Group>
           {board && board.rows.length > 0 ? (
             <Table.ScrollContainer minWidth={720}>
               <Table verticalSpacing="xs" highlightOnHover>
@@ -199,7 +238,7 @@ export function LiveBoardView() {
 
         <Group justify="flex-end">
           <Text size="xs" c="dimmed">
-            Refreshes every 15 seconds
+            Auto-refresh in {String(secondsToRefresh)}s
             {lastSuccessAt ? ` · last success ${clockTime(lastSuccessAt)}` : ' · never succeeded'}
           </Text>
         </Group>

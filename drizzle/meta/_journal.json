@@ -71,6 +71,13 @@
       "when": 1794077118716,
       "tag": "0009_solid_victor_mancha",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794085532068,
+      "tag": "0010_bizarre_sentry",
+      "breakpoints": true
     }
   ]
 }
