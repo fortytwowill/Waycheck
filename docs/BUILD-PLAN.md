@@ -146,6 +146,13 @@ Fallback lists are **done**: the `fallback` table, the per-person ladder in
 mid-escalation cannot change which person a rung meant. Nothing manages the list
 yet; that is the Settings page.
 
+The Live Board's **data layer** is done and tested, with no HTTP surface on
+purpose: the board lists where people are driving and the numbers to reach them,
+so it must not be served before Better Auth and the role model exist.
+`readLiveBoard` returns the rows and the health the banner needs; the staleness
+and health rules are pure functions in `src/server/domain/live-board.ts`. What
+remains for the Live Board is Better Auth, the role gate and the page.
+
 Still to come: Console with Better Auth and Live Board, Service credentials and Settings page, Fallback lists, Routes and Daylight Window, Risk Score and Approval, Incidents, Reports, theme toggle and Bug Report footer.
 
 ## Related
