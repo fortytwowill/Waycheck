@@ -1,23 +1,30 @@
 'use client';
 
-import { Button, FileInput, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
+import { Box, Button, FileInput, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconBug } from '@tabler/icons-react';
+import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 
 /**
- * The Bug Report footer (`SPEC.md` UI): a centred, muted link on every page,
- * opening a dialog with a description, an optional screenshot, and the route
- * and user agent captured automatically. Screenshot ceiling: 2 MB decoded.
+ * The Bug Report footer (`SPEC.md` UI): a centred, small, muted link on every
+ * page, opening a dialog with a description, an optional screenshot, and the
+ * route and user agent captured automatically. Screenshot ceiling: 2 MB
+ * decoded. Hidden on the sign-in page.
  */
 
 const SCREENSHOT_MAX_BYTES = 2 * 1024 * 1024;
 
 export function BugReportFooter() {
+  const pathname = usePathname();
   const [opened, setOpened] = useState(false);
   const [description, setDescription] = useState('');
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+
+  if (pathname === '/sign-in') {
+    return null;
+  }
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -70,20 +77,28 @@ export function BugReportFooter() {
   };
 
   return (
-    <>
-      <Group justify="center" pb="lg">
-        <Button
-          variant="subtle"
-          size="compact-sm"
-          c="dimmed"
-          leftSection={<IconBug size={13} />}
-          onClick={() => setOpened(true)}
+    <Box pb="lg">
+      <Text ta="center" size="xs">
+        <a
+          href="#"
+          onClick={(event) => {
+            event.preventDefault();
+            setOpened(true);
+          }}
+          style={{ color: 'var(--mantine-color-dimmed)', textDecoration: 'none' }}
         >
+          <IconBug size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
           Bug Report
-        </Button>
-      </Group>
+        </a>
+      </Text>
 
-      <Modal opened={opened} onClose={() => setOpened(false)} title="Report a bug" centered>
+      <Modal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        title="Report a bug"
+        centered
+        withinPortal
+      >
         <form onSubmit={submit}>
           <Stack gap="sm">
             <Textarea
@@ -118,6 +133,6 @@ export function BugReportFooter() {
           </Stack>
         </form>
       </Modal>
-    </>
+    </Box>
   );
 }

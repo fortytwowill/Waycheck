@@ -85,6 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     { level: config.logLevel, now: () => systemClock.now() },
     { process: 'bug-report' },
   );
+  log.warn('DEBUG smtp config', { smtpHost: config.smtpHost, smtpPort: config.smtpPort });
   const { db } = getDb(config.databaseUrl);
   const now = systemClock.now();
   const ip = clientIp(request);

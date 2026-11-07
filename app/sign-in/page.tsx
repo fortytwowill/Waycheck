@@ -1,13 +1,27 @@
 'use client';
 
-import { Alert, Button, Card, Container, Stack, TextInput, Title } from '@mantine/core';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Container,
+  Group,
+  Image,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core';
 import { createAuthClient } from 'better-auth/react';
 import { magicLinkClient } from 'better-auth/client/plugins';
 import { useState, type FormEvent } from 'react';
 
+import { ThemeToggle } from '@/components/theme-toggle';
+
 /**
- * Magic-link sign-in (`docs/adr/0004`): enter the work email, Waycheck emails a
- * one-use link, the link opens the Console with that identity's roles.
+ * Magic-link sign-in (`docs/adr/0004`): enter the work email, Waycheck emails
+ * a one-use link, and the link opens the Console with that identity's roles.
  */
 
 const authClient = createAuthClient({ plugins: [magicLinkClient()] });
@@ -22,7 +36,7 @@ export default function SignInPage() {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const result = await authClient.signIn.magicLink({ email });
+    const result = await authClient.signIn.magicLink({ email, callbackURL: '/console/live-board' });
     setBusy(false);
     if (result.error) {
       setError(result.error.message ?? 'That email could not be used. Try again.');
@@ -33,12 +47,23 @@ export default function SignInPage() {
 
   return (
     <Container size={380} py="xl">
-      <Card withBorder p="lg">
-        <Stack gap="md">
-          <Title order={2}>Sign in to Waycheck</Title>
+      <Stack gap="md">
+        <Group justify="flex-end">
+          <ThemeToggle />
+        </Group>
+
+        <Card withBorder p="xl" radius="md">
+          <Stack align="center" gap="xs" mb="md">
+            <Image src="/icon.png" alt="Waycheck" width={64} height={64} fit="contain" />
+            <Title order={2} ta="center">
+              Sign in to Waycheck
+            </Title>
+          </Stack>
+
           {sent ? (
             <Alert color="green" title="Check your inbox">
-              A sign-in link is on its way to {email}. It works once and expires shortly.
+              A sign-in link is on its way to {email}. It works once and expires
+              shortly.
             </Alert>
           ) : (
             <form onSubmit={submit}>
@@ -52,15 +77,25 @@ export default function SignInPage() {
                   onChange={(event) => setEmail(event.currentTarget.value)}
                   data-autofocus
                 />
-                {error && <Alert color="red">{error}</Alert>}
-                <Button type="submit" loading={busy}>
+                {error && (
+                  <Alert color="red" title="Sign-in problem">
+                    {error}
+                  </Alert>
+                )}
+                <Button type="submit" fullWidth loading={busy}>
                   Email me a sign-in link
                 </Button>
               </Stack>
             </form>
           )}
-        </Stack>
-      </Card>
+        </Card>
+
+        <Box ta="center">
+          <Text size="xs" c="dimmed">
+            Journey management by SMS for people who travel by road.
+          </Text>
+        </Box>
+      </Stack>
     </Container>
   );
 }

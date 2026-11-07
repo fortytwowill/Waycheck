@@ -1,9 +1,11 @@
 'use client';
 
-import { Alert, Card, Container, Group, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Button, Card, Container, Group, Image, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { BOARD_STALE_MESSAGE, boardHealth } from '@/server/domain/live-board';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 /**
  * The Live Board (`SPEC.md` Reliability 7): every Journey underway, refreshed
@@ -50,8 +52,10 @@ export function LiveBoardView() {
   const [board, setBoard] = useState<BoardJson | null>(null);
   const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
   const [lastRefreshFailed, setLastRefreshFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const refresh = useCallback(async () => {
+    setRefreshing(true);
     try {
       const response = await fetch('/api/console/live-board', { cache: 'no-store' });
       if (!response.ok) throw new Error(`the board answered ${response.status}`);
@@ -63,6 +67,8 @@ export function LiveBoardView() {
       // A failed refresh turns the board stale however recent the last success
       // was — the failure is what the viewer needs to know about.
       setLastRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -92,7 +98,34 @@ export function LiveBoardView() {
   return (
     <Container size="lg" py="xl">
       <Stack gap="md">
-        <Title order={2}>Live Board</Title>
+        <Group justify="space-between" align="center">
+          <Group gap="sm" align="center">
+            <Image
+              src="/icon.png"
+              alt="Waycheck"
+              width={36}
+              height={36}
+              fit="contain"
+              radius="sm"
+            />
+            <Title order={2}>Live Board</Title>
+          </Group>
+          <Group gap="sm">
+            <ThemeToggle />
+            <Tooltip label="Refresh now">
+              <Button
+                variant="default"
+                size="compact-sm"
+                aria-label="Refresh the Live Board now"
+                leftSection={<RefreshCw size={14} />}
+                loading={refreshing}
+                onClick={() => void refresh()}
+              >
+                Refresh
+              </Button>
+            </Tooltip>
+          </Group>
+        </Group>
 
         {lastRefreshFailed && (
           <Alert color="gray" title={BOARD_STALE_MESSAGE}>

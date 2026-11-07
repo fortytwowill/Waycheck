@@ -46,7 +46,7 @@ function resolveSecret(config: Config): string {
   return randomUUID();
 }
 
-export function createAuth(config: Config, mailer: Mailer) {
+export function createAuth(config: Config, mailer: Mailer, log: Logger) {
   const { db } = getDb(config.databaseUrl);
 
   return betterAuth({
@@ -75,6 +75,7 @@ export function createAuth(config: Config, mailer: Mailer) {
       organization(),
       magicLink({
         sendMagicLink: async ({ email, url }) => {
+          log.info('sign-in link emailed', { email });
           // The link is the credential, so the mail carries no other content.
           await mailer.send({
             to: email,
@@ -89,6 +90,6 @@ export function createAuth(config: Config, mailer: Mailer) {
 
 /** The web process's singleton. Lazy: call it inside the request, not at module scope. */
 export function getAuth(config: Config, log: Logger): WaycheckAuth {
-  globalForAuth.__waycheckAuth ??= createAuth(config, createMailer(config, log));
+  globalForAuth.__waycheckAuth ??= createAuth(config, createMailer(config, log), log);
   return globalForAuth.__waycheckAuth;
 }
