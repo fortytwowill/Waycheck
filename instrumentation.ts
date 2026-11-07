@@ -13,5 +13,28 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
 
   const { getConfig } = await import('./src/server/config');
-  getConfig();
+  const config = getConfig();
+
+  // The web process converts a declared wall-clock time to an instant, and the
+  // worker fires the timers for it. If the two runtimes disagree about a zone,
+  // a Check-in is due an hour from where the Traveller was told, so neither
+  // starts. See src/server/tz-guard.ts.
+  const [{ getDb }, { createLogger }, { systemClock }, { assertTimeZoneAgreement }] =
+    await Promise.all([
+      import('./src/server/db/client'),
+      import('./src/server/log'),
+      import('./src/server/clock'),
+      import('./src/server/tz-guard'),
+    ]);
+
+  const log = createLogger(
+    { level: config.logLevel, now: () => systemClock.now() },
+    { process: 'web' },
+  );
+
+  await assertTimeZoneAgreement({
+    db: getDb(config.databaseUrl).db,
+    log,
+    process: 'web',
+  });
 }

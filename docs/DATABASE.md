@@ -148,6 +148,24 @@ rather than walking the list, so a Fallback added or removed mid-escalation
 cannot change which person an in-flight ladder meant; a gap ends the ladder with
 an Undelivered Alert and an error log rather than skipping to the next person.
 
+### tz_baseline
+
+What one process computed as a time-zone offset, so every other can check that
+it agrees. Added by the time-zone guard.
+
+| Column | Type | Notes |
+|---|---|---|
+| `zone` | text PK | IANA zone, as held on `company.time_zone` |
+| `probe_offset_min` | integer NOT NULL | minutes from UTC at `TZ_PROBE_INSTANT`; negative west of Greenwich |
+| `tzdata` | text NOT NULL | the recording runtime's tzdata release, for the error message |
+| `recorded_by` | text NOT NULL | `web`, `worker` or `watchdog` |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+The primary key settles the race: the first process to start writes, and every
+later one reads and compares. A mismatch refuses to start
+(`src/server/tz-guard.ts`). `delete from tz_baseline;` re-baselines after a
+deliberate runtime upgrade.
+
 ### heartbeat
 
 Written by a long-running process on a timer, read by the Watchdog. Added by the

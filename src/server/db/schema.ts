@@ -278,6 +278,30 @@ export const messageLog = pgTable(
 );
 
 /**
+ * What one process computed as a time-zone offset, so every other process can
+ * check that it agrees.
+ *
+ * Each process converts a Traveller's declared wall-clock time to an instant
+ * using the tzdata bundled with its own runtime. Two processes on different
+ * builds therefore disagree about when a Check-in is due, by an hour, and
+ * nothing else in Waycheck would notice. This table is the shared reference
+ * that makes the disagreement fail closed at startup instead of becoming a
+ * missed alert. See docs/TESTING.md.
+ */
+export const tzBaseline = pgTable('tz_baseline', {
+  /** IANA zone, as held on `company.time_zone`. */
+  zone: text('zone').primaryKey(),
+  /** Minutes from UTC at the probe instant. Negative west of Greenwich. */
+  probeOffsetMin: integer('probe_offset_min').notNull(),
+  /** The recording runtime's tzdata release, for the error message. */
+  tzdata: text('tzdata').notNull(),
+  /** Which process recorded it, for the same reason. */
+  recordedBy: text('recorded_by').notNull(),
+  createdAt,
+  updatedAt,
+});
+
+/**
  * One row per long-running process, rewritten every `WORKER_HEARTBEAT_SEC`.
  * The Watchdog reads it to tell a working worker from a dead one: a stalled
  * queue and everybody being safe look identical from the outside
@@ -372,4 +396,5 @@ export const allTables = [
   company,
   outage,
   heartbeat,
+  tzBaseline,
 ] as const;

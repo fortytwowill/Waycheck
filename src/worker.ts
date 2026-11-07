@@ -5,6 +5,7 @@ import { recordBeat, WORKER_PROCESS } from './server/db/repo/watchdog';
 import type { Deps } from './server/deps';
 import { createGateway } from './server/gateway/create-gateway';
 import { createMailer } from './server/mail/create-mailer';
+import { assertTimeZoneAgreement } from './server/tz-guard';
 import { startBoss } from './server/jobs/boss';
 import { createRegistry } from './server/jobs/registry';
 import { createLogger } from './server/log';
@@ -28,6 +29,10 @@ async function main(): Promise<void> {
     { level: config.logLevel, now: () => systemClock.now() },
     { process: 'worker' },
   );
+
+  // Before any job runs: a worker that disagrees with the web process about a
+  // zone would fire Check-ins an hour from where the Traveller was told.
+  await assertTimeZoneAgreement({ db, log, process: 'worker' });
 
   const boss = await startBoss({ connectionString: config.databaseUrl, log });
 

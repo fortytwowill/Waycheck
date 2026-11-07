@@ -58,6 +58,7 @@ it('flags an unanswered Check-in once', async () => { /* ... */ });
 | Watchdog | a stale beat opens one outage and texts the Traveller and the Monitor once; a second cycle re-sends nothing; recovery closes the outage and texts both; a second outage announces itself; the dead-man URL is pinged only when healthy; a failed send leaves a `failed` row while the other recipient is still told; a sent-but-unrecorded text is not marked `failed`; the sweep never adopts a Watchdog row; START is refused while an outage is open and works once it closes | integration |
 
 | `delivery` | every Twilio **message** status and every **call** status maps to one of `sent`, `delivered`, `undelivered`, `failed`; neither table reads the other's values; an unknown status returns undefined rather than guessing; the terminal set is exactly those three | unit |
+| time-zone guard | the first process records a baseline per Company zone; a later process that agrees starts and never overwrites it; one that disagrees refuses with both offsets and both tzdata in the message, and leaves the baseline alone; a Company added later is recorded by whoever sees it first | integration |
 | Twilio webhooks | both answer 404 on a `fake` deployment; an unsigned request, a signature over different fields, and a signature over a different URL are all refused and change nothing; a signed text declares a Journey through `handleInbound`; a redelivered text is processed once; a receipt records delivered, undelivered with the error code, is ignored for an unknown status, and never moves a terminal row; a call receipt is mapped with the call table, so a completed call is delivered and an unanswered one is undelivered | integration |
 
 | Voice Confirmation | T1 places the call and does not alert the Monitor; one call however many times the job runs; T2 flags and alerts; pressing 1 confirms through the shared path; another key or none confirms nothing; an unsigned request to either voice route is refused; a keypress on an already answered Check-in invents nothing | integration |
@@ -105,11 +106,18 @@ Verified by reading the offsets for every new fixture instant out of `Intl` on
 Node 26 (tzdata 2026a) and on Node 22 in a container (tzdata 2026e): identical,
 including both sides of the spring-forward.
 
-**The product hazard this exposes is worth more than the test failure.** `web`,
-`worker` and `watchdog` each read the offset from their own process's tzdata, so
-two processes on different Node builds would disagree about when a Check-in is
-due, by an hour, for Journeys after November 2026. Deploy every process from one
-image, and treat a Node upgrade as a change that needs the timings re-checked.
+**The product hazard this exposed now fails closed.** `web`, `worker` and
+`watchdog` each read the offset from their own process's tzdata, so two
+processes on different Node builds would disagree about when a Check-in is due,
+by an hour, for Journeys after October 2026, and nothing else in Waycheck would
+notice. `src/server/tz-guard.ts` makes the first process to start record what it
+computes for every Company zone and every later process compare: a disagreement
+refuses to start rather than scheduling an alert an hour away.
+
+A deliberate runtime upgrade trips it on purpose. `delete from tz_baseline;` is
+the way through, and the timings are worth re-checking when you do. Still deploy
+every process from one image: the guard turns a silent hour into a refusal, not
+into agreement.
 
 A test that reads the job queue's depth must call `clearJobQueue` in its
 `beforeEach`. The Waycheck tables are truncated between cases but pg-boss's are

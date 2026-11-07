@@ -3,6 +3,7 @@ import { getConfig } from './server/config';
 import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
 import { createLogger } from './server/log';
+import { assertTimeZoneAgreement } from './server/tz-guard';
 import { runWatchdogCycle, type WatchdogDeps } from './server/watchdog/cycle';
 
 /**
@@ -48,6 +49,8 @@ async function main(): Promise<void> {
     config,
     pingDeadman,
   };
+
+  await assertTimeZoneAgreement({ db, log, process: 'watchdog' });
 
   if (!config.deadmanUrl) {
     // Not fatal, but it is the one failure nothing inside the host can catch.

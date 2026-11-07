@@ -36,6 +36,13 @@
       "when": 1794008307595,
       "tag": "0004_common_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794009678814,
+      "tag": "0005_massive_selene",
+      "breakpoints": true
     }
   ]
 }
