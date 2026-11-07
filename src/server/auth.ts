@@ -19,10 +19,16 @@ import type { Mailer } from './mail/mailer';
  * Mailpit in development, Resend in production.
  *
  * The console user tables live in `schema.ts` next to the domain tables.
+ * Nothing here runs at import: building the instance touches the database and
+ * the signing secret, so `getAuth` is called lazily, per request, and cached
+ * on `globalThis` across Next.js hot reloads.
  */
 
+/** The configured Better Auth instance. Consumers import this name. */
+export type WaycheckAuth = ReturnType<typeof createAuth>;
+
 const globalForAuth = globalThis as typeof globalThis & {
-  __waycheckAuth?: ReturnType<typeof createAuth>;
+  __waycheckAuth?: WaycheckAuth;
 };
 
 /**
@@ -39,9 +45,6 @@ function resolveSecret(config: Config): string {
   }
   return randomUUID();
 }
-
-/** The configured Better Auth instance. Consumers import this name, not a function's return type. */
-export type WaycheckAuth = ReturnType<typeof createAuth>;
 
 export function createAuth(config: Config, mailer: Mailer) {
   const { db } = getDb(config.databaseUrl);
@@ -84,7 +87,7 @@ export function createAuth(config: Config, mailer: Mailer) {
   });
 }
 
-/** The web process's singleton, cached across Next.js hot reloads. */
+/** The web process's singleton. Lazy: call it inside the request, not at module scope. */
 export function getAuth(config: Config, log: Logger): WaycheckAuth {
   globalForAuth.__waycheckAuth ??= createAuth(config, createMailer(config, log));
   return globalForAuth.__waycheckAuth;

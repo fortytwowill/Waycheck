@@ -9,10 +9,17 @@ text message.
 
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
 `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
-numbers only. Nothing yet shows a Monitor or an Admin what is happening, because
-the console has not been built, so an Undelivered Alert is visible only in an
-email and a log line. Do not point Waycheck at a real Twilio number, and do not
-enrol a real Traveller, until the console lands.
+numbers only. Do not point Waycheck at a real Twilio number, and do not enrol
+a real Traveller, until the rest of the Console lands (Settings with per-Company
+credentials, Monitor acknowledge/close, Approver alerts).
+
+The Console's first slice exists: magic-link sign-in (`/sign-in`) and the
+**Live Board** at `/console/live-board` for Monitors and Admins — every
+Journey underway with its Check-ins, refreshed every 15 seconds, with
+staleness and worker-health banners. `pnpm seed` creates two sign-in
+identities waiting for their first magic link (`owner@example.com` = owner,
+`monitor@example.com` = Monitor); locally the link lands in Mailpit
+(`pnpm dev:tools`, inbox `127.0.0.1:8025`).
 
 ## Documentation
 
