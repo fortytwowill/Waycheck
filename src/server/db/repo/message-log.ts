@@ -302,6 +302,14 @@ export async function recordDeliveryReceipt(
   return row;
 }
 
+/**
+ * Rows claimed per sweep pass. The sweep runs every minute, so a backlog
+ * longer than the bound catches up over consecutive passes instead of one
+ * unbounded query. `recoverStrandedClaims` stays unbounded on purpose: a
+ * stranded claim pool is bounded by the worker pool that created it.
+ */
+const SWEEP_BATCH_LIMIT = 500;
+
 /** Pending rows queued at or before `cutoff`, for the sweep to enqueue. */
 export async function findPendingOlderThan(
   exec: Executor,
@@ -310,7 +318,8 @@ export async function findPendingOlderThan(
   return exec
     .select()
     .from(messageLog)
-    .where(and(eq(messageLog.status, 'pending'), lte(messageLog.createdAt, cutoff)));
+    .where(and(eq(messageLog.status, 'pending'), lte(messageLog.createdAt, cutoff)))
+    .limit(SWEEP_BATCH_LIMIT);
 }
 
 /**

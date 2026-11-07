@@ -1,0 +1,1 @@
+CREATE INDEX "message_log_journey_idx" ON "message_log" USING btree ("journey_id");

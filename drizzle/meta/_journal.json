@@ -43,6 +43,13 @@
       "when": 1794009678814,
       "tag": "0005_massive_selene",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794060542685,
+      "tag": "0006_chunky_omega_sentinel",
+      "breakpoints": true
     }
   ]
 }

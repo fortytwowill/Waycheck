@@ -134,6 +134,9 @@ CREATE INDEX message_log_pending_idx ON message_log (created_at) WHERE status = 
 -- Added with the claim state, so the sweep's stranded-claim clause reads an index
 -- instead of scanning the table.
 CREATE INDEX message_log_sending_idx ON message_log (updated_at) WHERE status = 'sending';
+-- Journey-scoped reads: the Live Board's per-Journey aggregates and any listing
+-- for one Journey.
+CREATE INDEX message_log_journey_idx ON message_log (journey_id);
 ```
 
 Inbound dedupe: inserting an inbound row with an existing `provider_sid` violates the unique index. The handler treats that as "already processed" and stops.

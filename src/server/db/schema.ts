@@ -274,6 +274,11 @@ export const messageLog = pgTable(
     index('message_log_sending_idx')
       .on(t.updatedAt)
       .where(sql`${t.status} = 'sending'`),
+    // Journey-scoped reads: the Live Board's per-Journey aggregates
+    // (`undelivered_alert_count`) and any console or report listing for one
+    // Journey. Without it every board refresh scanned the whole table for
+    // each row.
+    index('message_log_journey_idx').on(t.journeyId),
   ],
 );
 
