@@ -231,6 +231,28 @@ describe('checkin.window', () => {
     );
   });
 
+  it('places nothing once the Journey has arrived before T1', async () => {
+    const started = await startJourney();
+    const prompted = await promptFirst(started);
+
+    // The Traveller answers the arrival prompt between the check-in prompt and
+    // the window closing: the Journey is safe, so its stale check-in is
+    // history and nobody gets called or alerted about it.
+    await transitionJourney(
+      harness.db,
+      started.journey,
+      'arrived',
+      { arrivedAt: harness.clock.now(), closeReason: 'arrived' },
+      harness.clock.now(),
+    );
+
+    await runCheckInWindow(harness.deps, { checkInId: prompted.id });
+
+    expect((await reread(prompted.id)).state).toBe('prompted');
+    expect(await outbound('checkin_voice_prompt')).toHaveLength(0);
+    expect(harness.enqueued.filter((job) => job.queue === 'checkin.voice.window')).toHaveLength(0);
+  });
+
   it('alerts the Monitor once the keypress window also closes unanswered', async () => {
     const started = await startJourney();
     const prompted = await promptFirst(started);
@@ -272,6 +294,30 @@ describe('checkin.window', () => {
         (job.payload as { messageId: string }).messageId === alertId,
     );
     expect(sends).toHaveLength(1);
+  });
+
+  it('alerts nobody once the Journey has arrived before T2', async () => {
+    const started = await startJourney();
+    const prompted = await promptFirst(started);
+
+    await runCheckInWindow(harness.deps, { checkInId: prompted.id });
+    expect((await reread(prompted.id)).state).toBe('prompted');
+
+    // The call went out, but the Traveller texted the arrival answer before the
+    // keypress window closed: the Monitor must never be paged for a safe,
+    // closed Journey.
+    await transitionJourney(
+      harness.db,
+      started.journey,
+      'arrived',
+      { arrivedAt: harness.clock.now(), closeReason: 'arrived' },
+      harness.clock.now(),
+    );
+
+    await runCheckInVoiceWindow(harness.deps, { checkInId: prompted.id });
+
+    expect((await reread(prompted.id)).state).toBe('prompted');
+    expect(await outbound('monitor_alert_missed_checkin')).toHaveLength(0);
   });
 
   it('alerts nobody when the Traveller answered inside the window', async () => {

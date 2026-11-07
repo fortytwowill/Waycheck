@@ -44,6 +44,13 @@ export async function runCheckInWindow(deps: Deps, payload: unknown): Promise<vo
   }
 
   const { journey } = parties;
+  if (journey.state !== 'underway') {
+    // The Journey answered or closed after the prompt went out: this stale
+    // check-in is history. Calling for a keypress, or flagging it and paging
+    // the Monitor, would be an alert about somebody who is already safe.
+    log.debug('checkin.window: the Journey is no longer underway', { state: journey.state });
+    return;
+  }
 
   const queued = await deps.db.transaction(async (tx) => {
     const claimed = await claimVoiceCall(tx, current.id, now);

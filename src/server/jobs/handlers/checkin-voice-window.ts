@@ -44,6 +44,15 @@ export async function runCheckInVoiceWindow(deps: Deps, payload: unknown): Promi
   }
 
   const { journey, company, traveller } = parties;
+  if (journey.state !== 'underway') {
+    // Same reason as checkin.window: a Journey that arrived or closed before
+    // T2 ran is safe, and paging the Monitor about it would be noise that
+    // trains everybody to ignore alerts.
+    log.debug('checkin.voice.window: the Journey is no longer underway', {
+      state: journey.state,
+    });
+    return;
+  }
   const { startPoint, destination } = journey;
   if (!startPoint || !destination) {
     // A Journey cannot reach `underway` without both, so this is a bug rather
