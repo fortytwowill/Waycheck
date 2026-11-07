@@ -123,8 +123,8 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
   return (
     <Container size="lg" py="xl">
       <Stack gap="md">
-        <Group justify="space-between" align="center">
-          <Group gap="sm" align="center">
+        <Group justify="space-between" align="center" wrap="nowrap">
+          <Group gap="sm" align="center" wrap="nowrap">
             <Image
               src="/icon.png"
               alt="Waycheck"
@@ -135,7 +135,7 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
             />
             <Title order={2}>Live Board</Title>
           </Group>
-          <Group gap="sm">
+          <Group gap="sm" wrap="nowrap">
             {canManage && (
               <Button
                 variant="light"
@@ -155,16 +155,11 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
         <Group justify="space-between" align="center" px="sm">
           <Group gap="xs" align="center">
             <Indicator
+              inline
               color={health === 'healthy' ? 'green' : health === 'degraded' ? 'orange' : 'gray'}
               size={8}
             >
-              <Text size="xs" fw={500}>
-                {health === 'healthy'
-                  ? 'Monitoring healthy'
-                  : health === 'degraded'
-                    ? 'Monitoring degraded'
-                    : 'Monitoring status unknown'}
-              </Text>
+              <Text size="xs" fw={500}>Monitoring Health</Text>
             </Indicator>
             {board?.health.outageOpen && (
               <Text size="xs" c="orange">
@@ -179,9 +174,11 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
           </Group>
           <Group gap="xs" align="center">
             <Text size="xs" c="dimmed">refresh in {String(secondsToRefresh)}s</Text>
-            <Text size="xs" c="dimmed">
-              · worker last beat {String(board?.health.heartbeatAgeSec ?? '?')}s ago
-            </Text>
+            {lastSuccessAt && (
+              <Text size="xs" c="dimmed">
+                · Last updated {clockTime(lastSuccessAt)}
+              </Text>
+            )}
           </Group>
         </Group>
 
@@ -248,11 +245,6 @@ export function LiveBoardView({ canManage = false }: { canManage?: boolean }) {
           )}
         </Card>
 
-        <Group justify="flex-end">
-          <Text size="xs" c="dimmed">
-            {lastSuccessAt ? `last success ${clockTime(lastSuccessAt)}` : 'never succeeded'}
-          </Text>
-        </Group>
       </Stack>
     </Container>
   );
