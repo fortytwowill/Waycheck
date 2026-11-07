@@ -6,19 +6,12 @@
  * doing, so its most important rule is the one about not being trusted: data
  * that may be stale must say so rather than showing a reassuring list of
  * Journeys that was true a minute ago.
- */
-
-/** How often the page refreshes itself. `SPEC.md`: every 15 seconds. */
-export const BOARD_REFRESH_SEC = 15;
-
-/**
- * How old the data may be before the board stops claiming to be live.
- * `SPEC.md`: more than 60 seconds, or a failed refresh, turns it grey.
  *
- * Four missed refreshes rather than one: a single slow response is not a reason
- * to tell a Monitor to start ringing people.
+ * `BOARD_REFRESH_SEC` and `BOARD_STALE_AFTER_SEC` are product rules, so they
+ * live with the others in `src/server/config.ts`.
  */
-export const BOARD_STALE_AFTER_SEC = 60;
+
+import { BOARD_STALE_AFTER_SEC } from '../config';
 
 /**
  * What the board says when it cannot vouch for what it is showing. Fixed by

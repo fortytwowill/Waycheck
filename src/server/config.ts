@@ -99,6 +99,18 @@ export const DEPARTURE_PAST_TOLERANCE_MIN = 15;
  */
 export const SWEEP_PENDING_MIN_AGE_MIN = 1;
 
+/** How often the Live Board refreshes itself. `SPEC.md`: every 15 seconds. */
+export const BOARD_REFRESH_SEC = 15;
+
+/**
+ * How old the Live Board's data may be before it stops claiming to be live.
+ * `SPEC.md`: more than 60 seconds, or a failed refresh, turns it grey.
+ *
+ * Four missed refreshes rather than one: a single slow response is not a reason
+ * to tell a Monitor to start ringing people.
+ */
+export const BOARD_STALE_AFTER_SEC = 60;
+
 /**
  * How many times the job runner retries a handler that throws. Above
  * `MAX_SEND_ATTEMPTS` on purpose: the send handler counts its own attempts and

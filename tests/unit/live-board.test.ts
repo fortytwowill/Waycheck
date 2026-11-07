@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  BOARD_REFRESH_SEC,
-  BOARD_STALE_AFTER_SEC,
-  BOARD_STALE_MESSAGE,
-  boardHealth,
-  isBoardStale,
-} from '@/server/domain/live-board';
+import { BOARD_REFRESH_SEC, BOARD_STALE_AFTER_SEC } from '@/server/config';
+import { BOARD_STALE_MESSAGE, boardHealth, isBoardStale } from '@/server/domain/live-board';
 
 /**
  * Card: `SPEC.md` Reliability 7. The Live Board's most important rule is the one
