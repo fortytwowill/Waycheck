@@ -11,7 +11,7 @@ Shipped: the thin slice, Watchdog and Degraded Mode, Twilio gateway and
 webhooks, Voice Confirmation (Monitor and Traveller), Fallback lists, the
 time-zone guard, the Live Board data layer, and **Console slice 1** — Better
 Auth (magic link, organizations as Companies per ADR 0004), the role gate,
-and the Live Board page with staleness and health banners. `pnpm seed`
+and the Live Board page with staleness and health banners. `bun run seed`
 bootstraps the organization and two sign-in identities.
 
 ## Issue C2 — Monitor acknowledge and close (next: highest safety value)
@@ -53,6 +53,12 @@ A Flagged Check-in stays flagged with nobody acting on it. Give the Monitor:
 - Tests: the pure verdict function, the fail-closed START, the recovery email.
 
 ## Issue S1 — Declaration questions and Risk Score (ADR 0008)
+
+**Built.** The five questions, `risk-score.ts`, `journey.risk_score` and the
+Live Board Risk column are in. Weather, Road Conditions and night travel each
+score one point as unverified until S2 and the outside-source work wire them.
+The threshold is the constant `RISK_SCORE_THRESHOLD_DEFAULT`, not yet
+configurable. The start confirmation does not carry the score yet.
 
 - Insert the five SPEC questions between `arrival` and `hands_free`: hours
   slept, physical condition, mental condition, Declared Weather (the 7-value

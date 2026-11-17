@@ -16,10 +16,10 @@ credentials, Monitor acknowledge/close, Approver alerts).
 The Console's first slice exists: magic-link sign-in (`/sign-in`) and the
 **Live Board** at `/console/live-board` for Monitors and Admins — every
 Journey underway with its Check-ins, refreshed every 15 seconds, with
-staleness and worker-health banners. `pnpm seed` creates two sign-in
-identities waiting for their first magic link (`owner@example.com` = owner,
+staleness and worker-health banners. `bun run seed` creates two sign-in
+identities waiting for their first magic link (`owner@example.com` = Admin,
 `monitor@example.com` = Monitor); locally the link lands in Mailpit
-(`pnpm dev:tools`, inbox `127.0.0.1:8025`).
+(`bun run dev:tools`, inbox `127.0.0.1:8025`).
 
 ## Documentation
 
@@ -37,23 +37,23 @@ Read in this order:
 ## Running it locally
 
 Postgres and the development tools run in Docker; the application processes run
-with pnpm.
+with Bun.
 
 ```bash
-pnpm install
-docker compose up -d db db-test   # Postgres for development and for the tests
+bun install
+kiri compose up -d db db-test     # Postgres for development and for the tests (Kiri, not Docker)
 cp .env.example .env              # works as shipped for local development
-pnpm db:migrate
-pnpm seed                         # a Company, a Monitor, a Traveller, a Fallback
-pnpm dev                          # web
-pnpm worker                       # job runner, in a second terminal
-pnpm watchdog                     # detects a dead worker, in a third
+bun run db:migrate
+bun run seed                      # a Company, a Monitor, a Traveller, a Fallback
+bun run dev                       # web
+bun run worker                    # job runner, in a second terminal
+bun run watchdog                  # detects a dead worker, in a third
 ```
 
-With those running, `pnpm sim --from +14035550101 --body JOURNEY` simulates an
+With those running, `bun run sim --from +14035550101 --body JOURNEY` simulates an
 inbound text and the fake gateway prints every outbound message.
 
-The three gates are `pnpm typecheck`, `pnpm lint` and `pnpm test`. CI runs all
+The three gates are `bun run typecheck`, `bun run lint` and `bun run test`. CI runs all
 three on every push, plus the coverage floor on `src/server/domain`.
 
 ## Licence

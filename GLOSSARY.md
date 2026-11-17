@@ -12,8 +12,12 @@ _Avoid_: Trip, travel
 The employee making the Journey and sending Check-ins.
 _Avoid_: Employee, driver, user
 
+**Enrolment**:
+How a person becomes a Traveller, Monitor or Approver: an Admin invites them by number or email, they fill in their details (a Traveller adds an emergency contact; a Monitor or Approver accepts the role's duties), and an Admin approves. Only approved Travellers can declare a Journey. Approving a Monitor or Approver adds them to the bottom of their list and gives them a Console login.
+_Avoid_: Sign-up, registration
+
 **Monitor**:
-The single company-wide person who is notified when a Check-in or Arrival is missed, or an Incident is reported, and who then calls the Traveller. Set in company configuration.
+The person at the top of the company's Monitor list, who is notified when a Check-in or Arrival is missed, or an Incident is reported, and who then calls the Traveller. Set in company configuration by moving someone to the top.
 _Avoid_: Manager, supervisor, contact point
 
 **Route**:
@@ -53,7 +57,7 @@ The Traveller's own answer about driving conditions, given during declaration as
 _Avoid_: Conditions, forecast, cloudy
 
 **Risk Score**:
-A number computed from the Traveller's declared condition, Declared Weather, phone coverage answer and night travel. The worse of Declared and Fetched Weather is used. Above the company threshold, the Journey needs Approval.
+A number computed from the Traveller's own answers only: sleep, physical and mental condition, weather along the route, road conditions, driving in the dark, phone coverage and the Journey's length. Outside sources are stored for audit and never add points. Above the company threshold, the Journey needs Approval.
 _Avoid_: Rating, risk level
 
 **Approval**:
@@ -77,11 +81,11 @@ The system's question to the Traveller at the expected arrival time, "Have you a
 _Avoid_: Arrival check, arrival ping
 
 **Arrival Extension**:
-A new expected arrival time set by the Monitor after a NO, with a written justification. Needs Approval when the new time falls outside the Daylight Window.
+A new expected arrival time set by the Monitor from the Console after calling the Traveller, with a written justification. It applies at once. Needs Approval when it raises the Risk Score above the threshold; an Approver is asked by text and a denial alerts the Monitor.
 _Avoid_: Delay, postponement
 
 **Fallback**:
-The next person in a configured ordered list, tried when the Monitor or Approver does not respond. A Fallback is not a role of its own: it is a person enrolled with the `monitor` role plus a row in the `fallback` list that gives their position, which is why `pnpm seed` enrols one that way.
+A person below the top of the Monitor or Approver list, tried in order when the person above does not respond. A Fallback is not a role of its own: it is a person enrolled with the `monitor` (or `approver`) role plus a row in the `fallback` list that gives their position. Position 1 is the Monitor (or Approver) themselves, which is why `bun run seed` enrols Morgan at 1 and Frankie at 2.
 _Avoid_: Backup, deputy
 
 **Company**:
@@ -93,7 +97,7 @@ Official reports of closures and hazards along a Route, fetched from regional so
 _Avoid_: Traffic, road status
 
 **Report**:
-A summary of a Company's Journeys, Check-ins, Flagged Check-ins, Incidents and Approvals over a period the user chooses.
+A summary of a Company's finished Journeys, Check-ins, Flagged Check-ins, Arrival Extensions and Approvals over a period the user chooses, with a timeline per Journey and a download as an Excel workbook.
 _Avoid_: Export, log, dashboard
 
 **Undelivered Alert**:
@@ -109,5 +113,5 @@ The state in which the Watchdog has found Waycheck unhealthy and has told Travel
 _Avoid_: Outage, downtime
 
 **Live Board**:
-The console page listing every Journey underway with its Check-in status and system health.
+The console page listing every Journey underway with its Check-in status and system health, a countdown to the Watchdog's next check, and, for each Traveller, a risk evaluation: their answers beside what the outside sources said.
 _Avoid_: Dashboard, tracker

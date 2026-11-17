@@ -20,7 +20,9 @@ Postgres 16 or newer. Drizzle ORM with the `postgres` driver and `drizzle-kit` m
 CREATE TYPE person_role       AS ENUM ('traveller', 'monitor');
 CREATE TYPE consent_status    AS ENUM ('pending', 'granted', 'revoked');
 CREATE TYPE journey_state     AS ENUM ('declaring', 'ready', 'underway', 'arrived', 'cancelled', 'expired');
-CREATE TYPE declaration_step  AS ENUM ('start_point', 'destination', 'departure', 'arrival', 'hands_free');
+CREATE TYPE declaration_step  AS ENUM ('start_point', 'destination', 'departure', 'arrival', 'hours_slept', 'physical_condition', 'mental_condition', 'weather', 'road_conditions', 'night_travel', 'phone_coverage', 'hands_free');
+CREATE TYPE road_condition     AS ENUM ('dry', 'wet', 'snow', 'ice', 'closure', 'other');   -- reply numbers 1 to 6
+CREATE TYPE night_travel_answer AS ENUM ('yes', 'no', 'unsure');
 CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged');
 CREATE TYPE message_direction AS ENUM ('inbound', 'outbound');
 CREATE TYPE message_channel   AS ENUM ('sms', 'voice');
@@ -54,6 +56,9 @@ CREATE TABLE person (
   phone         text NOT NULL,                 -- E.164
   role          person_role NOT NULL,
   consent       consent_status NOT NULL DEFAULT 'pending',
+  emergency_contact_name         text,                -- all three or none: check person_emergency_contact_complete
+  emergency_contact_phone        text,                -- E.164
+  emergency_contact_relationship text,
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (company_id, phone)
@@ -78,6 +83,10 @@ CREATE TABLE journey (
   arrival_alert_sent_at   timestamptz,
   arrived_at              timestamptz,
   close_reason            text,
+  closed_by_user_id       text REFERENCES auth_user(id),  -- set only with close_reason 'monitor_closed'
+  close_note              text,                           -- the Monitor's written reason, 1-500 chars
+  arrival_extended_to     timestamptz,                    -- latest Arrival Extension; null when never extended
+  extension_count         integer NOT NULL DEFAULT 0,     -- names the arrival round in dedupe and job keys
   last_inbound_at         timestamptz NOT NULL DEFAULT now(),
   created_at              timestamptz NOT NULL DEFAULT now(),
   updated_at              timestamptz NOT NULL DEFAULT now(),
@@ -87,7 +96,10 @@ CREATE TABLE journey (
     CHECK (expected_arrival IS NULL OR planned_departure IS NULL OR expected_arrival > planned_departure),
   CONSTRAINT journey_close_reason_values
     CHECK (close_reason IS NULL OR close_reason IN
-      ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input'))
+      ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed')),
+  -- monitor_closed needs closed_by_user_id and close_note; no other reason may set closed_by_user_id
+  CONSTRAINT journey_monitor_close_recorded CHECK (close_reason IS DISTINCT FROM 'monitor_closed' OR (closed_by_user_id IS NOT NULL AND close_note IS NOT NULL)),
+  CONSTRAINT journey_closed_by_only_monitor_close CHECK (closed_by_user_id IS NULL OR close_reason = 'monitor_closed')
 );
 -- One active Journey per Traveller.
 CREATE UNIQUE INDEX journey_one_active_per_traveller
@@ -118,6 +130,7 @@ CREATE TABLE message_log (
   journey_id    uuid REFERENCES journey(id),
   direction     message_direction NOT NULL,
   channel       message_channel NOT NULL DEFAULT 'sms',  -- every row written before voice existed was a text
+  to_phone      text,                                 -- E.164 recipient when person_id is null (an enrolment invitation)
   purpose       text NOT NULL,                        -- see BACKEND.md message purposes
   body          text NOT NULL,
   status        message_status NOT NULL,
@@ -139,31 +152,70 @@ CREATE INDEX message_log_sending_idx ON message_log (updated_at) WHERE status = 
 CREATE INDEX message_log_journey_idx ON message_log (journey_id);
 ```
 
+`message_log.to_phone` holds the E.164 recipient of an outbound text to someone
+who is not enrolled yet (an enrolment invitation), when `person_id` is null. The
+check `message_log_outbound_has_recipient` refuses an outbound row with neither.
+The send job reads `coalesce(person.phone, message_log.to_phone)`.
+
 Inbound dedupe: inserting an inbound row with an existing `provider_sid` violates the unique index. The handler treats that as "already processed" and stops.
 
 Outbound idempotency: the dedupe key is `<purpose>:<entity id>[:<seq>]`, for example `checkin_prompt:<check_in id>` or `monitor_alert_missed_checkin:<check_in id>`. Inserting the same key twice is a no-op.
 
+### enrolment
+
+An Admin's invitation to one would-be Traveller, Monitor or Approver and what they sent back
+(`GLOSSARY.md`, "Enrolment"). A `person` row is created or re-granted only on
+approval; until then the number is unknown to `handleInbound`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `company_id` | uuid NOT NULL → `company` | restrict on delete |
+| `role` | `person_role` NOT NULL DEFAULT `traveller` | who the invitation is for. The default fills rows written before Monitors and Approvers could be invited |
+| `invited_phone`, `invited_email` | text | what the Admin typed: E.164 and lower-case. At least one is set |
+| `token_hash` | text NOT NULL UNIQUE | SHA-256 of the link's token. The token itself is never stored |
+| `token_expires_at` | timestamptz NOT NULL | `ENROLMENT_LINK_TTL_DAYS` after the link was sent |
+| `link_sent_at` | timestamptz NOT NULL | moves on every resend |
+| `invited_by_user_id` | text NOT NULL → `auth_user` | |
+| `state` | `enrolment_state` NOT NULL DEFAULT `invited` | `invited`, `submitted`, `approved`, `rejected`, `cancelled`. Written only through `transitionEnrolment` |
+| `name`, `phone`, `email`, `emergency_contact_name`, `emergency_contact_phone`, `emergency_contact_relationship`, `consented_at`, `duties_accepted_at`, `submitted_at` | text / timestamptz | what the person sent. `name`, `phone`, `email`, `consented_at` and `submitted_at` are set once `state` is `submitted` or later. A Traveller also sends the emergency contact; a Monitor or Approver instead sends `duties_accepted_at`, when they ticked that they accept the role's duties |
+| `decided_by_user_id`, `decided_at` | text → `auth_user`, timestamptz | the Admin's decision |
+| `person_id` | uuid → `person` | set on approval, and only then |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+Constraints: `enrolment_has_contact`, `enrolment_submitted_complete`
+and `enrolment_approved_has_person` (checks). Two partial unique
+indexes, `enrolment_open_phone_uniq` and `enrolment_open_email_uniq`,
+allow one open (`invited` or `submitted`) invitation per number and per email in
+a Company; a rejected, cancelled or approved row frees them.
+
 ### fallback
 
-A Company's ordered list of people to try when the Monitor does not respond
-(`GLOSSARY.md`, "Fallback"). Added by the Fallbacks child issue.
+A Company's two ordered contact lists, one per `ladder` (`GLOSSARY.md`,
+"Fallback"). On the `monitor` list, position 1 is the Monitor every new Journey
+gets and positions 2 and up are their Fallbacks; the `approver` list works the
+same way. `company` no longer points at a Monitor or Approver: the top row is
+the Monitor (or Approver).
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
 | `company_id` | uuid NOT NULL → `company` | restrict on delete |
 | `person_id` | uuid NOT NULL → `person` | restrict on delete |
-| `position` | integer NOT NULL | 1-based. The Journey's own Monitor is position 0 and has no row here |
+| `ladder` | `fallback_ladder` NOT NULL DEFAULT `monitor` | `monitor` or `approver`: each ladder has its own position run |
+| `position` | integer NOT NULL | 1-based. Position 1 is the Monitor (or Approver); 2 and up are Fallbacks |
 | `created_at`, `updated_at` | timestamptz NOT NULL | |
 
-Constraints: `unique (company_id, position)`, `unique (company_id, person_id)`
+Constraints: `unique (company_id, ladder, position)`, `unique (company_id, ladder, person_id)`
 and `check (position > 0)`. A repeated position or a person listed twice would
 silently shorten the ladder.
 
-Positions need **not** be contiguous. The escalation reads a position directly
-rather than walking the list, so a Fallback added or removed mid-escalation
-cannot change which person an in-flight ladder meant; a gap ends the ladder with
-an Undelivered Alert and an error log rather than skipping to the next person.
+Positions need **not** be contiguous. The escalation reads the list in order,
+not by position: the k-th person after the Journey's own Monitor. A Journey keeps
+the Monitor it was declared with, so if the list is reordered while it is
+underway, that Monitor is skipped as a Fallback and the new top person is tried
+in their place. The Monitor list is never left empty: Settings refuses to remove
+its last person.
 
 ### tz_baseline
 
@@ -190,8 +242,8 @@ Watchdog child issue.
 
 | Column | Type | Notes |
 |---|---|---|
-| `process` | text PK | `worker` today. A second replica writes its own row under its own name |
-| `beat_at` | timestamptz NOT NULL | the last beat, every `WORKER_HEARTBEAT_SEC` |
+| `process` | text PK | `worker` and `watchdog`. A second worker replica writes its own row under its own name |
+| `beat_at` | timestamptz NOT NULL | the last beat: every `WORKER_HEARTBEAT_SEC` for `worker`; the start of the last check for `watchdog`, from which the Live Board counts down |
 | `updated_at` | timestamptz NOT NULL | |
 
 The beat is written on a plain timer, never as a job. A job would prove only
@@ -220,16 +272,18 @@ the outage period that Reliability 5 and the Reports need.
 
 ## Seed data
 
-`pnpm seed` is idempotent (upsert on the unique keys) and creates:
+`bun run seed` is idempotent (upsert on the unique keys) and creates:
 
 | Row | Values |
 |---|---|
 | Company | name "Test Co", time zone `America/Edmonton`, sms number `+14035550100` |
 | Monitor | "Morgan Monitor", `+14035550102`, consent `granted` |
 | Traveller | "Taylor Traveller", `+14035550101`, consent `granted` |
-| Fallback | "Frankie Fallback", `+14035550103`, consent `granted`, `fallback.position` 1. The only way to populate the list until the Settings page lands |
+| Monitor list | "Morgan Monitor" at `fallback.position` 1 on the `monitor` ladder, so Morgan is the Monitor; "Frankie Fallback", `+14035550103`, at position 2. Settings manages the lists from here, and a re-seed keeps an Admin's later order |
 
-These are fictional numbers. Running the seed twice leaves exactly one Company, three people and one Fallback row.
+When `OPERATOR_EMAIL` is set the seed gives that address an Admin login to Test Co. `person.email` is nullable: older rows have none.
+
+These are fictional numbers. Running the seed twice leaves exactly one Company, three people and two list rows.
 
 ## Job storage
 
@@ -238,6 +292,26 @@ These are fictional numbers. Running the seed twice leaves exactly one Company, 
 ## Later (not in the slice)
 
 - Better Auth tables (`user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`). `company` gains a unique `organization_id` linking it to a Better Auth organization.
-- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `approval`, `incident`, an audit log and a retention job. The `fallback` table itself already exists, documented above; what is still missing is the Settings page that manages its rows.
-- Declared sleep and condition answers are sensitive. They get a separate table with a retention timestamp when the Risk Score lands. Declared Weather is not sensitive and stays on `journey`.
-- The Risk Score issue adds `CREATE TYPE weather_condition AS ENUM ('clear', 'rain', 'snow', 'fog_or_smoke', 'ice', 'wind', 'other')`, ordered to match the numbers a Traveller replies with in `BACKEND.md`. It adds `declared_weather weather_condition` and `fetched_weather weather_condition` to `journey`, both nullable because a Journey declared before the weather source answers has neither, plus `weather_verified boolean NOT NULL DEFAULT false` for the fail-closed case in `SPEC.md`. It also adds `weather` and the four other Risk Score steps to the `declaration_step` enum.
+- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `incident`, an audit log and a retention job.
+- Built with the Risk Score: sleep and condition answers live in `declared_condition` (`journey_id` PK, `minutes_slept`, `physical_condition`, `mental_condition`, `retain_until`; no deletion job yet, the column records the deadline). `journey` holds `declared_weather` and `declared_weather_note`, `declared_road` and `declared_road_note`, `night_travel`, `phone_coverage` and `risk_score` (0–16, null for a Journey declared before the score counted only the Traveller's answers). The `*_note` columns hold the Traveller's words after "other". `company_credential` also holds the sealed Google Maps and road-condition keys, the DriveBC switch and the Company's Resend key and From (`docs/adr/0010`). `platform_setting` is one row (`id = 1`) holding `watchdog_interval_sec` (15–300) and `watchdog_check_requested_at`, set when a Monitor presses refresh or the operator saves an interval and cleared by the Watchdog when it wakes (`docs/BACKEND.md`, Watchdog).
+- Declared Weather and road answers are not sensitive and stay on `journey`.
+- `weather_condition` is `('clear', 'rain', 'snow', 'fog_or_smoke', 'ice', 'wind', 'other')`, ordered to match the numbers a Traveller replies with in `BACKEND.md`. `journey` no longer has `fetched_weather` or `weather_verified`: the outside sources never score (`docs/adr/0011`).
+
+### arrival_extension
+
+One row per Arrival Extension set from the Console, append-only, kept for the Report. `(journey_id, seq)` is unique; `seq` equals `journey.extension_count` once written. Columns: `journey_id`, `seq`, `requested_by_user_id` (→ `auth_user`), `previous_arrival`, `new_arrival` (must be later), `reason` (1-500 chars), `risk_score_before`, `risk_score_after`, `created_at`.
+
+### approval
+
+An Approver's sign-off on an Arrival Extension that raised the Risk Score above the threshold. One per extension (`arrival_extension_id` unique). `state` is `pending`, `approved`, `denied` or `withdrawn`, written only through `transitionApproval`. `asked_person_id` and `asked_position` say who is being asked now; `decided_by_person_id` and `decided_at` say who decided. `denial_cause` is `approver_no`, `timeout` or `no_approver`, set exactly when `state = 'denied'`.
+
+### source_check
+
+What the outside sources said about a declared Journey, kept for audit and never read by the Risk Score. One row per Journey, written by the `sources.check` job.
+
+| Column | Type | Notes |
+|---|---|---|
+| `journey_id` | uuid PK → `journey` | restrict on delete |
+| `checked_at` | timestamptz NOT NULL | when the sources were asked |
+| `result` | jsonb NOT NULL | geocoded places, current weather at both ends, sunrise and sunset, the driving route, and road events near the straight line between the places. Validated on read with `SourceCheckResultSchema` (`src/server/domain/source-check.ts`); a row that no longer parses is treated as not checked. It holds no key and no URL |
+| `created_at` | timestamptz NOT NULL | |

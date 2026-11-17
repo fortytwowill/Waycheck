@@ -22,20 +22,20 @@ Each step ends with a check. Do not start the next step until the check passes.
 
 | # | Step | Check |
 |---|---|---|
-| 1 | Scaffold: pnpm, Next.js, strict TypeScript, eslint, vitest, use the existing `docker-compose.yml` (`db`, `db-test`, profile-gated tools) and pin its image tags, `.env.example`, `config.ts`, `clock.ts`, `log.ts`, `GET /api/health` | `pnpm typecheck`, `pnpm lint`, `pnpm test` run green on the empty project; `GET /api/health` returns 200 with the database up |
-| 2 | Schema and migrations from `DATABASE.md`; `pnpm seed` | `pnpm db:migrate` on a fresh database succeeds; running `pnpm seed` twice leaves 1 Company, 1 Monitor, 1 Traveller |
+| 1 | Scaffold: pnpm, Next.js, strict TypeScript, eslint, vitest, use the existing `docker-compose.yml` (`db`, `db-test`, profile-gated tools) and pin its image tags, `.env.example`, `config.ts`, `clock.ts`, `log.ts`, `GET /api/health` | `bun run typecheck`, `bun run lint`, `bun run test` run green on the empty project; `GET /api/health` returns 200 with the database up |
+| 2 | Schema and migrations from `DATABASE.md`; `bun run seed` | `bun run db:migrate` on a fresh database succeeds; running `bun run seed` twice leaves 1 Company, 1 Monitor, 1 Traveller |
 | 3 | Domain functions: `phone`, `parse-time`, `reply`, `schedule`, `declaration`, `messages` with unit tests written first | all domain unit tests green; coverage on `src/server/domain` at least 80% |
 | 4 | `transitions.ts` with the two edge tables | every allowed edge passes; every other edge throws `InvalidTransitionError` |
 | 5 | Gateway interface, `FakeGateway`, outbox (`message_log` insert plus `message.send` and `message.sweep` jobs) | outbox integration tests green, including gateway-fails-twice and job-runs-twice |
 | 6 | `handleInbound` and the declaration flow | declaration integration tests green |
 | 7 | pg-boss setup, `START`, Check-in, Arrival and expiry jobs, `src/worker.ts` | Check-in, Arrival and durability integration tests green |
-| 8 | `pnpm sim` and the end-to-end test | the full-Journey test passes; a manual run with `pnpm dev`, `pnpm worker` and `pnpm sim` prints every outbound text |
-| 9 | Development tools from `DEVTOOLS.md`: `assertDevTools()`, startup guard, `/dev` console, `dev:tools` and `db:studio` scripts, eslint isolation rule | the guard tests pass; with the flag on, `/dev` shows a simulated Journey's messages; with it off, `/dev` returns 404; Mailpit starts with `pnpm dev:tools` and its inbox opens |
+| 8 | `bun run sim` and the end-to-end test | the full-Journey test passes; a manual run with `bun run dev`, `bun run worker` and `bun run sim` prints every outbound text |
+| 9 | Development tools from `DEVTOOLS.md`: `assertDevTools()`, startup guard, `/dev` console, `dev:tools` and `db:studio` scripts, eslint isolation rule | the guard tests pass; with the flag on, `/dev` shows a simulated Journey's messages; with it off, `/dev` returns 404; Mailpit starts with `bun run dev:tools` and its inbox opens |
 
 ## Acceptance criteria
 
-1. `pnpm typecheck`, `pnpm lint` and `pnpm test` exit 0 on a clean checkout with `docker compose up -d db db-test`.
-2. `pnpm seed` run twice leaves exactly 3 rows across `company` and `person`.
+1. `bun run typecheck`, `bun run lint` and `bun run test` exit 0 on a clean checkout with `kiri compose up -d db db-test`.
+2. `bun run seed` run twice leaves exactly 3 rows across `company` and `person`.
 3. A Traveller who texts `JOURNEY` and answers the five questions correctly ends with one `journey` row in state `ready` holding the declared start point, destination, departure, arrival and `hands_free = true`.
 4. Answering `NO` to the hands-free question sets the Journey to `cancelled` with `close_reason = 'no_hands_free'` and sends one block message.
 5. Three invalid answers in a row set the Journey to `cancelled` with `close_reason = 'bad_input'`.
@@ -53,8 +53,8 @@ Each step ends with a check. Do not start the next step until the check passes.
 17. Each test in the plan carries a `protects / fails_when / no_claim` card (see `TESTING.md`).
 18. No degradation of existing functionality.
 19. With `NODE_ENV=production` and `DEV_TOOLS_ENABLED=true`, the app refuses to start. With `DEV_TOOLS_ENABLED=false`, every `/dev` and `/api/dev` route returns 404.
-20. `docker compose up -d` starts only `db` and `db-test`. `docker compose --profile dev-tools up -d` also starts Mailpit, reachable on `127.0.0.1:8025`. Every published port binds to `127.0.0.1`.
-21. Deleting `src/dev/`, `app/dev/` and `app/api/dev/` leaves `pnpm typecheck`, `pnpm lint` and `pnpm test` green apart from the dev-tool tests.
+20. `kiri compose up -d` starts only `db` and `db-test`. `kiri compose --profile dev-tools up -d` also starts Mailpit, reachable on `127.0.0.1:8025`. Every published port binds to `127.0.0.1`.
+21. Deleting `src/dev/`, `app/dev/` and `app/api/dev/` leaves `bun run typecheck`, `bun run lint` and `bun run test` green apart from the dev-tool tests.
 
 ## Testing plan
 
@@ -114,7 +114,7 @@ Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirm
 
 ## Child issues that follow
 
-Watchdog and Degraded Mode is **done**: `src/watchdog.ts`, `pnpm watchdog`, the
+Watchdog and Degraded Mode is **done**: `src/watchdog.ts`, `bun run watchdog`, the
 `heartbeat` and `outage` tables, and START failing closed on an open outage. Two
 parts of it wait on other children, and both are recorded under "Known gaps" in
 `docs/BACKEND.md`: Degraded Mode cannot text the Admins until Better Auth gives

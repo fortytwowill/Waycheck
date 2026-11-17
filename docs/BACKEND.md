@@ -5,7 +5,7 @@ Read `DATABASE.md` first. Terms are in `GLOSSARY.md`.
 ## Process model
 
 ```
- Simulator (pnpm sim)        Twilio webhook (POST /api/sms)
+ Simulator (bun run sim)     Twilio webhook (POST /api/sms)
           \                         /
            v                       v
         handleInbound()  -- one function, the only entry for inbound text
@@ -30,11 +30,13 @@ Read `DATABASE.md` first. Terms are in `GLOSSARY.md`.
 ```
 src/server/
   config.ts            zod-validated env + named constants
-  clock.ts             Clock interface, SystemClock, FixedClock for tests
+  clock.ts             Clock interface, SystemClock, FixedClock for tests; the one MS_PER_* and addMinutes
   log.ts               logger; masks phone numbers to last four digits
   deps.ts              everything a flow or a job reaches the outside world through
-  web-deps.ts          builds those Deps for the web process
-  outbox.ts            the one outbox write: a pending row and its send job
+  web-context.ts       config, db, clock and logger for every route and page; no job queue behind it
+  web-deps.ts          builds the Deps for the web process on top of web-context.ts
+  web-response.ts      noStoreJson: every API answer is uncacheable
+  outbox.ts            the outbox pair: queueText collects a pending row's send job, enqueueAll hands the jobs over after the commit
   tz-guard.ts          refuses to start when two processes disagree on an offset
   tracing.ts           env-gated OpenTelemetry spans (job, gateway, mailer, watchdog)
   db/
@@ -54,6 +56,9 @@ src/server/
     voice.ts           the call's script and the URL the provider fetches it from
     health.ts          the Watchdog's verdict, as a pure function
     live-board.ts      the Live Board's staleness and health rules
+    risk-score.ts      the Traveller's answers and their weights, summed
+    risk-evaluation.ts one Traveller's answers beside what the sources said
+    source-check.ts    the stored source-check shape, and the geometry and daylight rules
     result.ts          a validation outcome that carries its reason
     tz.ts              the offset a runtime computes, and the probe that compares two
   gateway/
@@ -62,6 +67,7 @@ src/server/
     create-gateway.ts  picks fake or Twilio from SMS_PROVIDER
     twilio-gateway.ts  the only code that sends a real text or places a call
     twilio-signature.ts the trust boundary for both Twilio webhooks
+    twilio-webhook.ts  what all four Twilio routes do first: provider gate, form, signature
   inbound/
     handle-inbound.ts
     flow-context.ts    what both flows are handed, and the outbox helpers
@@ -71,6 +77,7 @@ src/server/
     boss.ts            pg-boss setup
     queues.ts          queue names and payload schemas (zod)
     registry.ts        the one place a handler is bound to its queue
+    job-guards.ts      what every timer job asks first: the row exists, the state has not moved on
     handlers/          one file per job
   mail/
     mailer.ts          interface; the seam an Undelivered Alert leaves by
@@ -80,6 +87,10 @@ src/server/
   watchdog/
     cycle.ts           one Watchdog pass: measure, judge, raise or clear
     send-direct.ts     a Watchdog text, outside the outbox and the queue
+  sources/
+    probes.ts          the Settings "Test" button's reads of each outside service
+    http.ts            one timed fetch, the JSON readers and the request URLs both source modules share
+    check.ts           the source check a declared Journey gets, stored for audit
 src/worker.ts          worker entry
 src/watchdog.ts        Watchdog entry, started apart from the worker
 scripts/seed.ts  scripts/sim.ts
@@ -138,7 +149,10 @@ During declaration, the answer is read for the current step and class matching i
 | `ready` | `cancelled` | `CANCEL` | `close_reason` `traveller_cancelled` |
 | `ready` | `expired` | `ready.expire` | `close_reason` `not_started` |
 | `ready` | `underway` | `START` | set `started_at`; create Check-ins; schedule `checkin.prompt` jobs and `arrival.prompt`; send start confirmation |
-| `underway` | `arrived` | `ARRIVED`, or `YES` after arrival prompt | set `arrived_at`, `close_reason` `arrived`; send thanks |
+| `underway` | `arrived` | `ARRIVED`, or `YES` after arrival prompt | set `arrived_at`, `close_reason` `arrived`; send thanks; text the Journey's Monitor `monitor_arrival_notice`; withdraw a pending Approval |
+| `underway` | `arrived` | Monitor closes from the Console (`POST /api/console/journeys/:id/close`, note required) | set `arrived_at`, `close_reason` `monitor_closed`, `closed_by_user_id`, `close_note`; send `journey_closed_by_monitor`; withdraw a pending Approval |
+
+An **Arrival Extension** (`POST /api/console/journeys/:id/extension`: new time `HH:MM` and a written reason) applies at once: it sets `arrival_extended_to`, bumps `extension_count`, re-scores the Journey with its new length, clears `arrival_prompt_sent_at` and `arrival_alert_sent_at`, adds the Check-ins the longer Journey needs (numbered after the existing ones, every `total` rewritten), texts the Traveller `arrival_extended` and arms a fresh `arrival.prompt`. Arrival-round keys use `arrivalRoundKey`: round 0 keeps the original key, later rounds add `:x<n>`. When the new score is above `RISK_SCORE_THRESHOLD_DEFAULT` and higher than before, an `approval` opens and the top Approver gets `approval_request` by text; YES or NO decides it, silence for `APPROVAL_TIMEOUT_MIN` asks the next, and nobody left denies it. The extension stands in every case; a denial alerts the Monitor (`monitor_alert_extension_denied`) to call. Only Admins, owners and Monitors may close or extend; Approvers read.
 
 `NO` after the arrival prompt does not change state. It queues the Monitor alert `monitor_alert_not_arrived` and tells the Traveller the Monitor will call.
 
@@ -160,6 +174,50 @@ however many times `checkin.window` runs.
 An unclear reply while `prompted` gets one re-prompt (`reprompted` becomes true). A second unclear reply is ignored and counts as no reply.
 
 An `OK` with no Check-in `prompted` or `flagged` gets "No Check-in is due right now."
+
+## Message delivery state machine
+
+`message_log.status`, the outbox. `MESSAGE_EDGES` in `transitions.ts` is this
+table, and every conditional update in `db/repo/message-log.ts` takes its
+`where` from it (`messageStatusesInto`), so a write can only move a row along an
+edge listed here.
+
+| From | To | Trigger |
+|---|---|---|
+| none | `pending` | a state change queues a text in the same transaction (`insertOutbound`) |
+| none | `sending` | the Watchdog sends directly, claiming the row as it inserts it (`insertDirectSend`) |
+| none | `received` | an inbound text (`insertInbound`). Never moves again |
+| `pending` | `sending` | `message.send` claims the row and counts the attempt (`claimForSending`) |
+| `pending` | `sent` | a gateway call that outlived its claim still went out. Recording it stops the retry sending the text twice |
+| `sending` | `pending` | the attempt failed below `MAX_SEND_ATTEMPTS` (`releaseForRetry`), or `message.sweep` recovers a claim older than `SEND_CLAIM_TIMEOUT_MIN` |
+| `sending` | `sent` | the gateway accepted the message (`markSent`) |
+| `sending` | `failed` | the last attempt failed (`markFailed`). Terminal, with an error log (invariant 1) |
+| `sent` | `delivered`, `undelivered`, `failed` | a delivery receipt; `undelivered` also when `message.confirm` finds no receipt within `DELIVERY_WAIT_MIN` |
+
+`delivered`, `undelivered`, `failed` and `received` have no edge out, which is
+what makes a late or replayed receipt harmless.
+
+**`sending` is a claim, and `attempts` is its token.** The sweep can recover the
+claim of a gateway call that is merely slow and hand the row to another worker,
+whose claim bumps `attempts`. `releaseForRetry` and `markFailed` therefore match
+only `status = 'sending' and attempts = <the caller's claim>`: a stale worker's
+release or give-up updates nothing and logs a warning instead of reopening a row
+another worker already sent. `markSent` is the exception on purpose: a text that
+went out is recorded from `pending` too, but never over a row another worker or
+a receipt already settled.
+
+## Consent
+
+`person.consent`, whether Waycheck may watch this person. `CONSENT_EDGES` in
+`transitions.ts`.
+
+| From | To | Trigger |
+|---|---|---|
+| none | `granted` | an Admin approves an Enrolment and the person row is created |
+| `pending` | `granted` | an approved Enrolment reuses a row that never consented |
+| `granted` | `granted` | an approved Monitor or Approver Enrolment reuses an unlisted contact's row |
+| `revoked` | `granted` | a removed Traveller is re-enrolled. The row is reused because their past Journeys point at it |
+| `granted` | `revoked` | an Admin removes a Traveller with no Journey in progress. Conditional on consent still being `granted` |
 
 ## Check-in schedule
 
@@ -189,25 +247,40 @@ Triggered by `JOURNEY`. Idle text from a person with no Journey: "Text JOURNEY t
 | `destination` | Where are you going? | 2 to 100 characters |
 | `departure` | What time are you leaving today? For example 14:30 or 3pm. | `HH:MM`, `HHMM`, `3pm`, `3 pm`, `3:00 pm`, case ignored; Company time zone, today, not more than `DEPARTURE_PAST_TOLERANCE_MIN` in the past. A bare hour such as `3` is refused as ambiguous |
 | `arrival` | What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today. | Same forms as `departure`; later today in the Company time zone, after departure, duration at most `MAX_JOURNEY_HOURS`. Duration is measured between instants, so it stays correct across a daylight-saving change |
+| `hours_slept` | How many hours did you sleep last night? Reply with a number, for example 7. | a number 0 to 24, optionally followed by `h`, `hr`, `hrs`, `hour` or `hours`; a comma or a point for the decimal |
+| `physical_condition` | How do you feel physically? Reply with a number. 1 well rested, 2 tired, 3 unwell. | one integer 1 to 3 |
+| `mental_condition` | How do you feel mentally? Reply with a number. 1 calm and focused, 2 a little stressed, 3 very stressed. | one integer 1 to 3 |
+| `weather` | How is the weather along your route, at its worst? Check the forecast if you can. Reply with a number: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other (reply 7 and a few words). | one integer 1 to 7; after 7, at least 2 characters of words, kept to 120 |
+| `road_conditions` | How are the roads along your route, at their worst? Check 511 or DriveBC if you can. Reply with a number: 1 dry, 2 wet, 3 snow or slush, 4 icy, 5 closure or construction, 6 other (reply 6 and a few words). | one integer 1 to 6; after 6, at least 2 characters of words, kept to 120 |
+| `night_travel` | Will any part of your Journey be in the dark, before sunrise or after sunset? Check today's sunrise and sunset if you are not sure. Reply YES, NO or UNSURE. | `YES`, `NO` or `UNSURE` |
+| `phone_coverage` | Will you have phone coverage for the whole Journey? Reply YES, NO or UNSURE. | `YES`, `NO` or `UNSURE` (also `not sure`, `maybe`, `don't know`, `idk`) |
 | `hands_free` | Will you use a hands-free (Bluetooth) device while driving? Reply YES or NO. | `YES` or `NO` |
 
 Invalid answer: repeat the question with the hint in the Validation column, up to `MAX_BAD_INPUT` times in a row.
 
-### Risk Score questions (not in the slice)
+### Risk Score questions
 
-`SPEC.md` declares ten answers. The five that exist only to feed the Risk Score arrive with that issue, inserted in the `SPEC.md` order between `arrival` and `hands_free`: hours slept, physical condition, mental condition, `weather`, phone coverage. The slice asks the five above and nothing more.
+Seven answers feed the Risk Score, between `arrival` and `hands_free`: hours slept, physical condition, mental condition, `weather`, `road_conditions`, `night_travel`, `phone_coverage`. The Traveller is asked to check the forecast, 511 or DriveBC, and sunrise and sunset themselves, because the outside sources never score (`adr/0011-risk-score-from-traveller-answers.md`). The weather answer set is `adr/0008-declared-weather-answer-set.md`; `7 other` now takes a few words, stored in `journey.declared_weather_note` (the road answer's are in `declared_road_note`).
 
-The `weather` step is specified now because its answer set becomes a Postgres enum, and `DATABASE.md` makes adding a value a migration. See `adr/0008-declared-weather-answer-set.md`.
+Each answer has its own weight, summed by `riskScore` in `src/server/domain/risk-score.ts`:
 
-| Step | Question | Validation |
-|---|---|---|
-| `weather` | What is the weather like? Reply with a number. 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other hazard. | one integer 1 to 7 |
+| Answer | Points |
+|---|---|
+| Sleep: 6 h or more / 4 h to under 6 h / under 4 h | 0 / 1 / 2 |
+| Physical, mental: 1 / 2 / 3 | 0 / 1 / 2 |
+| Weather: clear / rain, wind or other / snow, fog or smoke / ice | 0 / 1 / 2 / 3 |
+| Roads: dry / wet or other / snow, slush, closure or construction / icy | 0 / 1 / 2 / 3 |
+| Driving in the dark: no / yes or unsure | 0 / 1 |
+| Phone coverage: yes / unsure / no | 0 / 1 / 2 |
+| Declared Journey over `RISK_LONG_JOURNEY_HOURS` (4) | 1 |
 
-A number is required rather than a word: a misspelling such as "claudy" would burn a `MAX_BAD_INPUT` strike and can cancel the Journey, and numbered replies already carry Route choice and the 1-to-3 condition answers. One answer only. Rain with wind is common, but both score the same single point, so multiple answers would add parsing for no effect on the Risk Score.
+The highest score is `RISK_SCORE_MAX` (16) and the default threshold `RISK_SCORE_THRESHOLD_DEFAULT` is 5: green 0 to 3, yellow 4 to 5, red above. `acceptAnswer` always asks the first step still unanswered (`firstUnansweredStep`), which is simply the next question in a normal run. A declaration begun before the road and night questions existed reaches its last answer without them, so it is asked those two, and nothing it already answered, instead of being scored with a hole in it.
+
+A number is required rather than a word: a misspelling such as "claudy" would burn a `MAX_BAD_INPUT` strike and can cancel the Journey. One answer only.
 
 ## Jobs
 
-Library: `pg-boss`. Verify its current API with `npx ctx7@latest docs` when installing. Payloads hold ids only, validated with zod in `queues.ts`.
+Library: `pg-boss`. Verify its current API with `bunx ctx7@latest docs` when installing. Payloads hold ids only, validated with zod in `queues.ts`.
 
 | Queue | Scheduled when | Handler does |
 |---|---|---|
@@ -219,8 +292,10 @@ Library: `pg-boss`. Verify its current API with `npx ctx7@latest docs` when inst
 | `checkin.prompt` | at `due_at` | if Journey `underway` and Check-in `scheduled`: mark `prompted`, queue prompt, schedule `checkin.window` |
 | `checkin.window` | prompt time + `CHECKIN_REPLY_WINDOW_MIN` (T1) | if Check-in still `prompted`: claim `voice_called_at`, queue the Voice Confirmation as a `voice` row, schedule `checkin.voice.window`. The Monitor is **not** alerted here |
 | `checkin.voice.window` | the call + `VOICE_REPLY_WINDOW_MIN` (T2) | if Check-in still `prompted`: mark `flagged`, queue Monitor alert. The last rung of the Check-in ladder |
-| `arrival.prompt` | effective arrival time | if `underway` and `arrival_prompt_sent_at` null: set it, queue prompt, schedule `arrival.alert` |
-| `arrival.alert` | prompt time + `ARRIVAL_ALERT_WAIT_MIN` | if `underway` and `arrival_alert_sent_at` null: set it, queue Monitor alert |
+| `arrival.prompt` | effective arrival time (`dueArrival`: the latest Arrival Extension, else `started_at` plus the declared duration) | if `underway`, `arrival_prompt_sent_at` null and now is not before the due time: set it, queue prompt, schedule `arrival.alert`. The claim also requires `extension_count` unchanged, so an extension committed meanwhile makes it fail |
+| `arrival.alert` | prompt time + `ARRIVAL_ALERT_WAIT_MIN` | if `underway`, `arrival_alert_sent_at` null and the prompt has waited its full time: set it, queue Monitor alert. Same `extension_count` condition |
+| `approval.timeout` | `askApprover` time + `APPROVAL_TIMEOUT_MIN` | if the Approval is still `pending` and still asking that position: ask the next Approver on the list, or deny it with cause `timeout` when nobody is left. A Journey no longer `underway` withdraws it |
+| `sources.check` | Journey becomes `ready` | asks Google (geocoding, current weather at both ends, driving route), sunrise-sunset.org and each configured Road Conditions feed, then stores what they said in `source_check` for audit. Never changes the Risk Score. A source that fails is recorded as failed, so the job completes; it throws only when the Journey does not exist or has no declaration. A saved key that cannot be opened is recorded with "The saved key could not be opened on this server." |
 
 Rules for every handler:
 
@@ -265,12 +340,25 @@ be a second path to a Traveller with no outbox behind it.
 ## SMS copy and purposes
 
 All strings are functions in `messages.ts`. Message `purpose` values:
-`declaration_question`, `declaration_hint`, `declaration_summary`, `declaration_blocked`, `journey_cancelled`, `journey_expired`, `start_confirmation`, `start_refused_degraded`, `checkin_prompt`, `checkin_reprompt`, `checkin_none_due`, `checkin_voice_prompt` (a `voice` row, whose words come from `/api/voice/script` rather than its body), `arrival_prompt`, `arrival_thanks`, `monitor_will_call`, `monitor_alert_missed_checkin`, `monitor_alert_not_arrived`, `idle_help`.
+`declaration_question`, `declaration_hint`, `declaration_summary`, `declaration_blocked`, `journey_cancelled`, `journey_expired`, `start_confirmation`, `start_refused_degraded`, `checkin_prompt`, `checkin_reprompt`, `checkin_none_due`, `checkin_voice_prompt` (a `voice` row, whose words come from `/api/voice/script` rather than its body), `arrival_prompt`, `arrival_thanks`, `monitor_will_call`, `monitor_alert_missed_checkin`, `monitor_alert_not_arrived`, `idle_help`, `monitor_arrival_notice`, `journey_closed_by_monitor`, `arrival_extended`, `approval_request`, `approval_reprompt`, `approval_answer_ack`, `monitor_extension_approved`, `monitor_alert_extension_denied` (the last is tracked like the other Monitor alerts).
 
 Sent by the Watchdog, outside the outbox: `degraded_mode_traveller`,
 `degraded_mode_monitor`, `monitoring_restored_traveller`,
 `monitoring_restored_monitor`. The list is `WATCHDOG_PURPOSES` in
 `src/server/db/repo/message-log.ts`, which the sweep's recovery path excludes.
+
+Sent to someone with no `person` row yet, addressed by `message_log.to_phone`: `enrolment_invitation`. Sent on approval: `traveller_welcome` to a Traveller, `contact_welcome` to a Monitor or Approver.
+
+## Enrolment
+
+How a person becomes a Traveller, Monitor or Approver (`GLOSSARY.md`, "Enrolment"). `handleInbound` is unchanged: it already answers only an enrolled number whose `consent` is `granted`, so Enrolment is the thing that sets that column for a Traveller.
+
+1. An Admin chooses Traveller, Monitor or Approver and enters a mobile number, an email, or both (`POST /api/console/travellers`). One `enrolment` row is written with the chosen `role` and only the SHA-256 of a random token. The link `/enrol/<token>` goes by text (an `enrolment_invitation` `message_log` row through the outbox) and by email (inline after the commit, through the Company's Resend key when saved, the operator transport otherwise: ADR 0010). A second invitation to the same number or email replaces the link, but only for the same role; a different role is refused until the first invitation is cancelled. A Monitor or Approver cannot be invited at an email that already has a non-Admin Console login.
+2. The person opens the link, which needs no sign-in, and submits (`POST /api/enrol/:token`). A Traveller fills in details, an emergency contact and consent. A Monitor or Approver reads what the role asks of them and ticks consent and a required duties box, recorded as `duties_accepted_at`. The inviting Admin is emailed a link to the Travellers page.
+3. An Admin approves or rejects (`POST /api/console/travellers/enrolments/:id`). Approving a Traveller creates the `person` (role `traveller`, consent `granted`, with the emergency contact) or re-grants a removed Traveller's row, queues the `traveller_welcome` text and emails the same instructions. Approving a Monitor or Approver creates or reuses their `person` (a number freed by an earlier removal is reusable), appends them to the bottom of the Monitor or Approver list (on an empty list they become the Monitor or Approver), gives them a Console login (`auth_user` and an `auth_member` at that role, in the same transaction, matched by lower-case email; an existing Admin membership is left as it is), queues the `contact_welcome` text and emails what the role involves. Rejection sends nothing.
+4. An Admin can cancel an unanswered invitation (`DELETE .../enrolments/:id`), edit a Traveller (`PATCH /api/console/travellers/:personId`) or remove one (`DELETE`). Removal sets consent to `revoked` and keeps the row, because Journeys reference it; it is refused while the Traveller has a Journey in progress. Inviting the same number again re-enrols it. A Monitor or Approver is removed from their Settings list (`DELETE /api/console/contacts`), which also deletes their `auth_member` row at that role, so their Console access ends on their next request; an Admin membership is never deleted this way. There is no edit screen for a Monitor or Approver: remove and re-invite.
+
+Links work for `ENROLMENT_LINK_TTL_DAYS` (7). Sending, approving, rejecting, cancelling and editing are Admin only; Monitors and Approvers get a read-only Travellers list (`GET /api/console/travellers` with no email addresses). The public form route needs no sign-in. The logic is in `src/server/console/enrolment.ts`; the state edges are `ENROLMENT_EDGES` in `src/server/domain/transitions.ts`.
 
 Required wording (adjust only for length):
 
@@ -285,7 +373,7 @@ Times in texts use the Company time zone in 24-hour form.
 
 ## Watchdog
 
-`src/watchdog.ts` runs `runWatchdogCycle` every `WATCHDOG_INTERVAL_SEC`. One cycle:
+`src/watchdog.ts` runs `runWatchdogCycle` every `platform_setting.watchdog_interval_sec` seconds (15–300, default 60; the platform operator sets it in Settings, and the loop re-reads it after every cycle). The wait is a chain of `WATCHDOG_WAKE_POLL_SEC` (2 s) ticks, not one long timer: each tick claims `platform_setting.watchdog_check_requested_at`, and a claimed request runs a pass at once. Two things set that request: a Monitor pressing refresh on the Live Board (`POST /api/console/live-board`, which waits up to `WATCHDOG_CHECK_WAIT_SEC` for a new `watchdog` beat and answers `watchdogAnswered`; a refresh within `WATCHDOG_CHECK_MIN_GAP_SEC` of the last beat asks for nothing), and the operator saving an interval, so the new value applies within seconds. Only the Watchdog writes its own beat, so the board never reports an answer the Watchdog did not give. Each cycle that reaches the database writes the `heartbeat` row named `watchdog` before anything else can fail; the Live Board counts down from it. One cycle:
 
 1. A trivial query must reach Postgres. If it does not, nothing can be recorded or sent, and the dead-man URL is deliberately left unpinged so the outside witness raises the alarm.
 2. The `worker` heartbeat must be newer than `HEARTBEAT_STALE_SEC`.
@@ -317,6 +405,7 @@ stays `ready`, so START works as soon as monitoring is back.
 |---|---|---|
 | `CHECKIN_REPLY_WINDOW_MIN` | 15 | yes |
 | `ARRIVAL_ALERT_WAIT_MIN` | 45 | yes |
+| `APPROVAL_TIMEOUT_MIN` | 15 | yes |
 | `DECLARATION_IDLE_MIN` | 30 | yes |
 | `READY_EXPIRY_MIN` | 60 | yes |
 | `MAX_BAD_INPUT` | 3 | no |
@@ -327,7 +416,6 @@ stays `ready`, so START works as soon as monitoring is back.
 | `DEV_TOOLS_ENABLED` | false | yes. Startup throws if true when `NODE_ENV=production` |
 | `WORKER_HEARTBEAT_SEC` | 30 | yes |
 | `HEARTBEAT_STALE_SEC` | 90 | yes. Three missed beats, not one |
-| `WATCHDOG_INTERVAL_SEC` | 60 | yes |
 | `JOB_OVERDUE_GRACE_MIN` | 5 | yes |
 | `VOICE_REPLY_WINDOW_MIN` | 10 | yes. T2, the keypress window on the Voice Confirmation |
 | `DEADMAN_URL` | unset | yes. The Watchdog warns at startup when it is unset |
@@ -337,11 +425,11 @@ stays `ready`, so START works as soon as monitoring is back.
 | `TWILIO_STATUS_CALLBACK_URL` | unset | yes. Without it a send never reaches `delivered` |
 | `DELIVERY_WAIT_MIN` | 5 | yes. The delivery wait D in `SPEC.md` Reliability 1 |
 | `SMTP_HOST` | unset | yes. Unset means `LogMailer`: email is written at `warn`, not sent |
-| `SMTP_PORT` | 1025 | yes |
+| `SMTP_PORT` | 1025 | yes. The same value publishes the Mailpit container's SMTP port in `docker-compose.yml`; `MAILPIT_UI_PORT` (default 8025) publishes its inbox. Set both when another project already owns 1025 and 8025 |
 | `SMTP_SECURE` | false | yes |
 | `SMTP_USER`, `SMTP_PASSWORD` | unset | yes. Omitted together for Mailpit, which needs no login |
 | `MAIL_FROM` | `waycheck@localhost` | yes |
-| `OPERATOR_EMAIL` | unset | yes. Where an Undelivered Alert goes. Unset is logged as an error, never silent |
+| `OPERATOR_EMAIL` | unset | yes. Where an Undelivered Alert goes, and the address the platform operator signs in with. Needs a domain (`ops@example.com`, not `ops@localhost`): the sign-in form refuses the second, so a config that names it fails at startup. Unset is logged as an error, never silent |
 
 ## Errors and logging
 
@@ -355,11 +443,11 @@ stays `ready`, so START works as soon as monitoring is back.
 These are accepted only because the slice is test-only. Each has a child issue.
 
 - There is no web console at all: no Better Auth, no role gate and no page a Monitor or an Admin can open. The Live Board's data layer is built, `readLiveBoard` in `src/server/db/repo/live-board.ts` with the staleness and health rules in `src/server/domain/live-board.ts`, but nothing serves it over HTTP, and that is deliberate: the board shows a Traveller's whereabouts and phone number, so it waits for Better Auth and the role model rather than being exposed to anyone who knows the URL. Until the page lands, an Undelivered Alert is visible only in the email to the operator and in a log line. (Console with Better Auth and Live Board.)
-- Nothing manages the Fallback list. The `fallback` table and the per-person ladder work, but rows are created by hand or by `pnpm seed`; adding, removing or reordering a Fallback needs the Settings page. (Settings page.)
+- A Journey keeps the Monitor it was declared with. Moving someone else to the top of the Monitor list changes the Monitor of Journeys declared afterwards, not of ones already underway: their alerts still go to the original Monitor first, then to everyone else on the list in order. There is no way yet to hand a live Journey to a new Monitor. (Console.)
 - Twilio credentials come from the environment rather than from the encrypted per-Company rows that `adr/0001-companies-supply-their-own-service-keys.md` calls for, so one deployment carries one Company's Twilio account. (Settings page.)
 - Degraded Mode texts the Traveller and the Monitor, not the Admins: no Admin identity exists until Better Auth lands, and `SPEC.md` Reliability 4 wants all three. (Console with Better Auth.)
 - The Undelivered Alert emails the operator only, where `SPEC.md` wants every Admin as well. The same missing Admin identity is the reason. (Console with Better Auth.)
 - The hourly per-Company messaging health check in `SPEC.md` Reliability 8 is not built. The gateway it would send through exists; what is missing is a real Twilio account to measure against, because a check that only ever sees `FakeGateway` succeed would prove nothing. START failing closed on an open outage is the whole of Reliability 8 today. (Messaging health check.)
-- An Approver has no alerts yet, so `SPEC.md` Reliability 2's "Monitor **or Approver** alert" is half built. (Risk Score and Approval.)
-- A flagged Journey stays `underway` until the Traveller replies. The Monitor cannot close it. (Console.)
+- Approval triggers only when an extension raises the Risk Score past the threshold. `SPEC.md`'s "extension past sunset needs Approval" waits for the Daylight Window. An Approver has no Check-in or arrival alerts yet, so Reliability 2's "Monitor **or Approver** alert" is still half built. (Daylight Window.)
+- Inbound texts are linked to their Journey only from this change on; older `message_log` rows have a null `journey_id` and do not appear on a timeline. (No backfill planned.)
 - `phone.ts` accepts `+1` North American Numbering Plan numbers only, a shortcut documented at `src/server/domain/phone.ts:9`. The first Company outside the NANP needs `libphonenumber-js` in its place. (First Company outside the NANP.)
