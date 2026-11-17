@@ -1,13 +1,11 @@
-import { and, eq, isNull } from 'drizzle-orm';
-
-import { findJourneyParties } from '../../db/repo/check-in';
+import { claimArrivalMark } from '../../db/repo/journey';
 import { insertOutbound } from '../../db/repo/message-log';
-import type { Executor } from '../../db/client';
-import { journey, type Journey } from '../../db/schema';
 import type { Deps } from '../../deps';
 import { monitorAlertNotArrived } from '../../domain/messages';
-import { effectiveArrival } from '../../domain/schedule';
+import { arrivalRoundKey, dueArrival } from '../../domain/schedule';
 import { QUEUE_PAYLOADS } from '../queues';
+import { loadUnderwayJourney } from '../job-guards';
+import { MS_PER_MINUTE } from '../../clock';
 
 /**
  * Tells the Monitor to call when an arrival prompt went unanswered for
@@ -19,63 +17,23 @@ import { QUEUE_PAYLOADS } from '../queues';
  * one. Invariant 2: the claim and the alert commit together.
  */
 
-/**
- * Takes the one not-arrived alert a Journey gets. Returns `undefined` when the
- * Journey has moved on or another run already has it.
- *
- * It belongs in `repo/journey.ts`; it is here because this agent does not own
- * that file. It writes no state column, so invariant 4 is untouched.
- */
-async function claimArrivalAlert(
-  exec: Executor,
-  journeyId: string,
-  now: Date,
-): Promise<Journey | undefined> {
-  const [row] = await exec
-    .update(journey)
-    .set({ arrivalAlertSentAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(journey.id, journeyId),
-        eq(journey.state, 'underway'),
-        isNull(journey.arrivalAlertSentAt),
-      ),
-    )
-    .returning();
-
-  return row;
-}
-
-/** When the Traveller was due, from the declared duration in `domain/schedule.ts`. */
-function dueArrival(current: Journey): Date {
-  const { startedAt, plannedDeparture, expectedArrival } = current;
-  if (!startedAt || !plannedDeparture || !expectedArrival) {
-    throw new Error(
-      `arrival.alert: journey ${current.id} is underway without a departure, arrival or start time`,
-    );
-  }
-  return effectiveArrival(startedAt, plannedDeparture, expectedArrival);
-}
-
 export async function runArrivalAlert(deps: Deps, payload: unknown): Promise<void> {
   const { journeyId } = QUEUE_PAYLOADS['arrival.alert'].parse(payload);
   const log = deps.log.child({ journeyId });
   const now = deps.clock.now();
 
-  const parties = await findJourneyParties(deps.db, journeyId);
-  if (!parties) {
-    // Invariant 1: never swallow. A job for a Journey that does not exist, or
-    // one whose Company or people are missing, is a bug.
-    throw new Error(`arrival.alert: journey ${journeyId} does not exist, or is missing its people`);
-  }
-
+  const parties = await loadUnderwayJourney(deps, 'arrival.alert', log, journeyId);
+  if (!parties) return;
   const { journey: current, company, traveller } = parties;
-  if (current.state !== 'underway') {
-    log.debug('arrival.alert: the Journey is no longer underway', { state: current.state });
-    return;
-  }
   if (current.arrivalAlertSentAt) {
     log.debug('arrival.alert: the Monitor has already been alerted');
+    return;
+  }
+  // An Arrival Extension resets the prompt, so an alert job left over from an
+  // earlier round must not fire before the new prompt has had its wait.
+  const waitMs = deps.config.arrivalAlertWaitMin * MS_PER_MINUTE;
+  if (!current.arrivalPromptSentAt || now.getTime() < current.arrivalPromptSentAt.getTime() + waitMs) {
+    log.debug('arrival.alert: not due yet; a later round is scheduled');
     return;
   }
   if (!current.destination) {
@@ -85,7 +43,7 @@ export async function runArrivalAlert(deps: Deps, payload: unknown): Promise<voi
   const expectedAt = dueArrival(current);
 
   const result = await deps.db.transaction(async (tx) => {
-    const claimed = await claimArrivalAlert(tx, journeyId, now);
+    const claimed = await claimArrivalMark(tx, journeyId, 'alert', current.extensionCount, now);
     if (!claimed) return undefined;
 
     const queued = await insertOutbound(
@@ -102,7 +60,7 @@ export async function runArrivalAlert(deps: Deps, payload: unknown): Promise<voi
           expectedAt,
           zone: company.timeZone,
         }),
-        dedupeKey: `monitor_alert_not_arrived:${journeyId}`,
+        dedupeKey: arrivalRoundKey('monitor_alert_not_arrived', journeyId, current.extensionCount),
       },
       now,
     );

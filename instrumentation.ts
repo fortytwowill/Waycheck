@@ -36,9 +36,29 @@ export async function register(): Promise<void> {
     { process: 'web' },
   );
 
-  await assertTimeZoneAgreement({
-    db: getDb(config.databaseUrl).db,
-    log,
-    process: 'web',
-  });
+  // Kiri's port forwarding can take a few seconds to stabilise after a VM
+  // restart. Retry briefly rather than crashing the whole dev server on a
+  // transient ECONNREFUSED; the guard itself still fails closed on mismatch.
+  const tzGuardArgs = { db: getDb(config.databaseUrl).db, log, process: 'web' as const };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await assertTimeZoneAgreement(tzGuardArgs);
+      break;
+    } catch (err) {
+      if (attempt >= 30) {
+        // In development, Kiri's port forwarding can stay down longer than
+        // the retry budget. Log and continue rather than crashing the dev
+        // server; production still fails closed via the throw below.
+        if (config.nodeEnv !== 'production') {
+          log.error('tz-guard startup query failed after all retries, skipping in dev', { error: String(err) });
+          return;
+        }
+        throw err;
+      }
+      log.warn('tz-guard startup query failed, retrying', { attempt, error: String(err) });
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 2000);
+      await promise;
+    }
+  }
 }

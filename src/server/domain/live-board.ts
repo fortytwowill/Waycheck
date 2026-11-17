@@ -11,13 +11,29 @@
  * live with the others in `src/server/config.ts`.
  */
 
-import { BOARD_STALE_AFTER_SEC } from '../config';
+import { BOARD_STALE_AFTER_SEC, WATCHDOG_LATE_GRACE_SEC } from '../config';
 
 /**
  * What the board says when it cannot vouch for what it is showing. Fixed by
  * `SPEC.md` Reliability 7 and reproduced to the character.
  */
 export const BOARD_STALE_MESSAGE = 'Data is stale, call your Travellers directly';
+
+/** Shown, with a sign-in link, when the board's session has ended. */
+export const BOARD_SIGNED_OUT_MESSAGE = 'Signed out';
+
+/** Shown when a refresh asked the Watchdog to check and it did not answer in time. */
+export const WATCHDOG_NO_ANSWER_MESSAGE =
+  'The Watchdog has not answered the check request yet. Its countdown shows when it last checked.';
+
+/**
+ * Seconds left until the Watchdog's next check, from the server's number at the
+ * moment it arrived and the time elapsed since. Recomputed from elapsed time,
+ * never decremented, so a throttled background tab does not freeze the number.
+ */
+export function watchdogRemaining(serverSec: number, elapsedMs: number): number {
+  return Math.round(serverSec - elapsedMs / 1000);
+}
 
 /**
  * Whether the board must show itself as stale.
@@ -57,4 +73,56 @@ export function boardHealth(input: {
     return 'unknown';
   }
   return input.heartbeatAgeSec <= input.staleAfterSec ? 'healthy' : 'degraded';
+}
+
+export type BoardStatus = 'ok' | 'warning' | 'critical';
+
+/**
+ * What the health banner's icon says: how worried a Monitor should be.
+ *
+ * `critical`: the board cannot vouch for what it shows (the last refresh
+ * failed) or the Watchdog has declared Degraded Mode (an outage is open).
+ * `warning`: no outage is open yet, but the worker's beat is late or has never
+ * been seen, so monitoring cannot be confirmed. `ok` is the only verdict that
+ * says Waycheck is watching.
+ */
+export function boardStatus(input: {
+  readonly heartbeatAgeSec: number | null;
+  readonly staleAfterSec: number;
+  readonly outageOpen: boolean;
+  readonly lastRefreshFailed: boolean;
+}): BoardStatus {
+  if (input.lastRefreshFailed || input.outageOpen) {
+    return 'critical';
+  }
+  return boardHealth(input) === 'healthy' ? 'ok' : 'warning';
+}
+
+export interface WatchdogCountdown {
+  readonly text: string;
+  /** True when the Watchdog has not run, or a check is well past due: shown in red. */
+  readonly late: boolean;
+}
+
+/**
+ * What the board says about the Watchdog's next check. `secondsToCheck` is
+ * the time left until the next check is due, negative once it is overdue, or
+ * null when the Watchdog has never recorded one. A check up to
+ * `WATCHDOG_LATE_GRACE_SEC` past due is only "checking now"; beyond that it is late.
+ */
+export function watchdogCountdown(
+  secondsToCheck: number | null,
+  intervalSec: number,
+): WatchdogCountdown {
+  const every = ` · every ${String(intervalSec)}s`;
+  if (secondsToCheck === null) {
+    return { text: `Watchdog has not run yet${every}`, late: true };
+  }
+  if (secondsToCheck > 0) {
+    return { text: `Watchdog check in ${String(secondsToCheck)}s${every}`, late: false };
+  }
+  if (secondsToCheck >= -WATCHDOG_LATE_GRACE_SEC) {
+    return { text: `Watchdog checking now${every}`, late: false };
+  }
+  return { text: `Watchdog check is late${every}`, late: true };
 }

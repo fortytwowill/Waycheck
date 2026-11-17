@@ -1,3 +1,5 @@
+import { MS_PER_SECOND } from '../clock';
+
 /**
  * The Watchdog's verdict, as a pure function of what it measured.
  *
@@ -39,8 +41,6 @@ export interface HealthVerdict {
   /** Age of the worker's last beat in milliseconds, or null when it never beat. */
   readonly beatAgeMs: number | null;
 }
-
-const MS_PER_SECOND = 1000;
 
 /**
  * A beat timestamped in the future counts as fresh rather than stale. Postgres

@@ -34,12 +34,12 @@ const envSchema = z.object({
   DEV_TOOLS_ENABLED: z.enum(['true', 'false'], { error: 'must be "true" or "false"' }).optional(),
   CHECKIN_REPLY_WINDOW_MIN: minutesSchema.optional(),
   ARRIVAL_ALERT_WAIT_MIN: minutesSchema.optional(),
+  APPROVAL_TIMEOUT_MIN: minutesSchema.optional(),
   DECLARATION_IDLE_MIN: minutesSchema.optional(),
   READY_EXPIRY_MIN: minutesSchema.optional(),
   SEND_CLAIM_TIMEOUT_MIN: minutesSchema.optional(),
   WORKER_HEARTBEAT_SEC: secondsSchema.optional(),
   HEARTBEAT_STALE_SEC: secondsSchema.optional(),
-  WATCHDOG_INTERVAL_SEC: secondsSchema.optional(),
   JOB_OVERDUE_GRACE_MIN: minutesSchema.optional(),
   /**
    * The external dead-man URL. Optional, but a deployment without it has no
@@ -84,7 +84,11 @@ const envSchema = z.object({
    * and the platform operator; until Better Auth gives an Admin an identity,
    * this single address is the operator.
    */
-  OPERATOR_EMAIL: z.string().min(1).optional(),
+  OPERATOR_EMAIL: z
+    .string()
+    .trim()
+    .pipe(z.email({ error: 'must be an email address with a domain, e.g. ops@example.com' }))
+    .optional(),
 });
 
 /**
@@ -96,6 +100,84 @@ export const MAX_BAD_INPUT = 3;
 export const MAX_SEND_ATTEMPTS = 5;
 export const MAX_JOURNEY_HOURS = 14;
 export const DEPARTURE_PAST_TOLERANCE_MIN = 15;
+
+/** How long an enrolment link works. A resend issues a fresh link. */
+export const ENROLMENT_LINK_TTL_DAYS = 7;
+
+/**
+ * A Journey scoring above this needs Approval (S3, not enforced yet). 5 because
+ * answers are weighted: snow on snowy roads (4) stays yellow, ice on icy roads
+ * (6) is red.
+ */
+export const RISK_SCORE_THRESHOLD_DEFAULT = 5;
+
+/** Longest written reason a Monitor can give for closing a Journey or adding time. */
+export const MONITOR_NOTE_MAX_CHARS = 500;
+/** An Approver's text carries the reason cut to this length, so it stays one SMS segment or so. */
+export const APPROVAL_REASON_SMS_MAX_CHARS = 100;
+/** Rows the Reports screen shows; the workbook always has every row. */
+export const REPORT_TABLE_MAX_ROWS = 200;
+/** Highest weight of every answer plus the long-Journey point: 2+2+2+3+3+1+2+1. */
+export const RISK_SCORE_MAX = 16;
+/** Under six hours of sleep adds a point. */
+export const RISK_SLEEP_SHORT_MIN = 6 * 60;
+/** Under four hours of sleep adds two. */
+export const RISK_SLEEP_VERY_SHORT_MIN = 4 * 60;
+/** A Journey longer than this adds a point. */
+export const RISK_LONG_JOURNEY_HOURS = 4;
+/** Sleep and condition answers are sensitive; this is their delete-by date. */
+export const DECLARED_ANSWER_RETENTION_DAYS = 365;
+
+/**
+ * The Watchdog's check interval is a platform setting kept in the database
+ * (`platform_setting`), editable by the platform operator. SPEC.md Reliability 3:
+ * the Watchdog checks every minute by default.
+ */
+export const WATCHDOG_INTERVAL_DEFAULT_SEC = 60;
+export const WATCHDOG_INTERVAL_MIN_SEC = 15;
+export const WATCHDOG_INTERVAL_MAX_SEC = 300;
+
+/**
+ * How long one outside-source call waits: the Settings "Test" button and the
+ * source check that runs when a declaration completes.
+ */
+export const SOURCE_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * A Watchdog check this many seconds past due is late: a cycle that texts every
+ * Traveller in Degraded Mode can take this long.
+ */
+export const WATCHDOG_LATE_GRACE_SEC = 30;
+
+/** How often the Watchdog looks for a check request while it waits for the next due time. */
+export const WATCHDOG_WAKE_POLL_SEC = 2;
+
+/** How long a refresh waits for the Watchdog to answer a check request. */
+export const WATCHDOG_CHECK_WAIT_SEC = 10;
+
+/** How often a refresh looks for the Watchdog's answer, in milliseconds. */
+export const WATCHDOG_CHECK_POLL_MS = 250;
+
+/**
+ * A refresh this soon after the last Watchdog check asks for nothing, so
+ * button mashing cannot run a cycle on every click.
+ */
+export const WATCHDOG_CHECK_MIN_GAP_SEC = 5;
+
+/**
+ * Road events this close to the straight line from start to destination count
+ * as on the Route.
+ */
+// ponytail: straight line; use the Routes polyline once Route choice exists
+export const ROAD_EVENT_CORRIDOR_KM = 25;
+
+/** Nearest road events kept per source check. */
+export const ROAD_EVENT_LIMIT = 20;
+
+/** Resend's SMTP relay: user is `resend`, password is the API key. */
+export const RESEND_SMTP_HOST = 'smtp.resend.com';
+export const RESEND_SMTP_PORT = 465;
+export const RESEND_SMTP_USER = 'resend';
 /**
  * How old a `pending` message_log row must be before the sweep enqueues it. The
  * send job is enqueued as soon as the row commits, so anything younger than this
@@ -114,6 +196,9 @@ export const BOARD_REFRESH_SEC = 15;
  * to tell a Monitor to start ringing people.
  */
 export const BOARD_STALE_AFTER_SEC = 60;
+
+/** How long one Live Board request may take before the board counts the refresh as failed. */
+export const BOARD_FETCH_TIMEOUT_SEC = 10;
 
 /**
  * How many times the job runner retries a handler that throws. Above
@@ -136,6 +221,7 @@ const DEFAULTS = {
   CHECKIN_REPLY_WINDOW_MIN: 15,
   // Amended from 30 by the same decision.
   ARRIVAL_ALERT_WAIT_MIN: 45,
+  APPROVAL_TIMEOUT_MIN: 15,
   DECLARATION_IDLE_MIN: 30,
   READY_EXPIRY_MIN: 60,
   // How long a `sending` claim may stand before the sweep treats the sending
@@ -151,8 +237,6 @@ const WATCHDOG_DEFAULTS = {
   // outage, and a false Degraded Mode text teaches a Traveller to ignore the
   // real one.
   HEARTBEAT_STALE_SEC: 90,
-  // SPEC.md Reliability 3: the Watchdog checks every minute.
-  WATCHDOG_INTERVAL_SEC: 60,
   // Minutes. T2: long enough for someone to pull over and answer a call, short
   // enough that a Monitor still has time to act. Ten minutes.
   VOICE_REPLY_WINDOW_MIN: 10,
@@ -192,12 +276,13 @@ export interface Config {
   readonly devToolsEnabled: boolean;
   readonly checkInReplyWindowMin: number;
   readonly arrivalAlertWaitMin: number;
+  /** How long an Approver has to answer before the next one is asked. */
+  readonly approvalTimeoutMin: number;
   readonly declarationIdleMin: number;
   readonly readyExpiryMin: number;
   readonly sendClaimTimeoutMin: number;
   readonly workerHeartbeatSec: number;
   readonly heartbeatStaleSec: number;
-  readonly watchdogIntervalSec: number;
   readonly jobOverdueGraceMin: number;
   readonly deadmanUrl: string | undefined;
   readonly smsProvider: 'fake' | 'twilio';
@@ -281,12 +366,12 @@ export function loadConfig(env: RawEnv): Config {
     devToolsEnabled,
     checkInReplyWindowMin: value.CHECKIN_REPLY_WINDOW_MIN ?? DEFAULTS.CHECKIN_REPLY_WINDOW_MIN,
     arrivalAlertWaitMin: value.ARRIVAL_ALERT_WAIT_MIN ?? DEFAULTS.ARRIVAL_ALERT_WAIT_MIN,
+    approvalTimeoutMin: value.APPROVAL_TIMEOUT_MIN ?? DEFAULTS.APPROVAL_TIMEOUT_MIN,
     declarationIdleMin: value.DECLARATION_IDLE_MIN ?? DEFAULTS.DECLARATION_IDLE_MIN,
     readyExpiryMin: value.READY_EXPIRY_MIN ?? DEFAULTS.READY_EXPIRY_MIN,
     sendClaimTimeoutMin: value.SEND_CLAIM_TIMEOUT_MIN ?? DEFAULTS.SEND_CLAIM_TIMEOUT_MIN,
     workerHeartbeatSec: value.WORKER_HEARTBEAT_SEC ?? WATCHDOG_DEFAULTS.WORKER_HEARTBEAT_SEC,
     heartbeatStaleSec: value.HEARTBEAT_STALE_SEC ?? WATCHDOG_DEFAULTS.HEARTBEAT_STALE_SEC,
-    watchdogIntervalSec: value.WATCHDOG_INTERVAL_SEC ?? WATCHDOG_DEFAULTS.WATCHDOG_INTERVAL_SEC,
     jobOverdueGraceMin: value.JOB_OVERDUE_GRACE_MIN ?? WATCHDOG_DEFAULTS.JOB_OVERDUE_GRACE_MIN,
     deadmanUrl: value.DEADMAN_URL,
     smsProvider,

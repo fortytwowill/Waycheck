@@ -13,8 +13,6 @@ import { queueText } from '../outbox';
  * `handleInbound` enqueues them after the commit (safety invariant 2).
  */
 
-export const MS_PER_MINUTE = 60_000;
-
 export interface FlowContext {
   readonly deps: Deps;
   readonly exec: Executor;
@@ -25,10 +23,6 @@ export interface FlowContext {
   readonly inboundId: string;
   readonly now: Date;
   readonly jobs: PendingJob[];
-}
-
-export function addMinutes(instant: Date, minutes: number): Date {
-  return new Date(instant.getTime() + minutes * MS_PER_MINUTE);
 }
 
 /**

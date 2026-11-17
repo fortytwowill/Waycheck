@@ -72,7 +72,8 @@ export function createAuth(config: Config, mailer: Mailer, log: Logger) {
       autoSignInAfterVerification: true,
     },
     plugins: [
-      organization(),
+      // Waycheck has one managing role; nothing Better Auth creates may bring `owner` back.
+      organization({ creatorRole: 'admin' }),
       magicLink({
         sendMagicLink: async ({ email, url }) => {
           log.info('sign-in link emailed', { email });

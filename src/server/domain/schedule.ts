@@ -1,3 +1,5 @@
+import { addMinutes, MS_PER_MINUTE } from '../clock';
+
 /**
  * When a Journey's Check-ins fall due. The table is docs/BACKEND.md:168.
  *
@@ -7,7 +9,6 @@
  * driver would have to read while moving.
  */
 
-const MS_PER_MINUTE = 60_000;
 const SHORT_JOURNEY_MS = 2 * 60 * MS_PER_MINUTE;
 const CHECKIN_INTERVAL_MS = 60 * MS_PER_MINUTE;
 
@@ -35,7 +36,7 @@ export function checkInDueTimes(start: Date, arrival: Date): readonly Date[] {
 
   if (durationMs < SHORT_JOURNEY_MS) {
     const midpointMinutes = Math.round(durationMs / 2 / MS_PER_MINUTE);
-    return [new Date(start.getTime() + midpointMinutes * MS_PER_MINUTE)];
+    return [addMinutes(start, midpointMinutes)];
   }
 
   const due: Date[] = [];
@@ -47,4 +48,49 @@ export function checkInDueTimes(start: Date, arrival: Date): readonly Date[] {
     due.push(new Date(instant));
   }
   return due;
+}
+
+export interface DueArrivalInput {
+  readonly id: string;
+  readonly startedAt: Date | null;
+  readonly plannedDeparture: Date | null;
+  readonly expectedArrival: Date | null;
+  readonly arrivalExtendedTo: Date | null;
+}
+
+/**
+ * When an underway Journey's Traveller is due: the latest Arrival Extension
+ * when there is one, otherwise the declared duration counted from the real start.
+ */
+export function dueArrival(j: DueArrivalInput): Date {
+  if (j.arrivalExtendedTo) return j.arrivalExtendedTo;
+  if (!j.startedAt || !j.plannedDeparture || !j.expectedArrival) {
+    throw new Error(`journey ${j.id} is underway without a departure, arrival or start time`);
+  }
+  return effectiveArrival(j.startedAt, j.plannedDeparture, j.expectedArrival);
+}
+
+/**
+ * Dedupe or job key for one arrival round. Round 0 keeps the original key, so
+ * nothing written before Arrival Extensions existed changes; the `:x` marker
+ * cannot collide with the `:f` Fallback marker `parseRung` reads.
+ */
+export function arrivalRoundKey(prefix: string, journeyId: string, extensionCount: number): string {
+  return extensionCount === 0
+    ? `${prefix}:${journeyId}`
+    : `${prefix}:${journeyId}:x${extensionCount}`;
+}
+
+/**
+ * Check-ins an Arrival Extension adds: the schedule for the longer Journey,
+ * keeping only times still ahead of the last one already scheduled and of now.
+ */
+export function addedCheckInTimes(
+  startedAt: Date,
+  newArrival: Date,
+  lastDueAt: Date | null,
+  now: Date,
+): readonly Date[] {
+  const floor = Math.max((lastDueAt ?? startedAt).getTime(), now.getTime());
+  return checkInDueTimes(startedAt, newArrival).filter((t) => t.getTime() > floor);
 }

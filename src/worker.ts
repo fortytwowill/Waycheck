@@ -1,4 +1,4 @@
-import { systemClock } from './server/clock';
+import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
 import { getDb } from './server/db/client';
 import { recordBeat, WORKER_PROCESS } from './server/db/repo/watchdog';
@@ -20,8 +20,6 @@ import { createLogger } from './server/log';
  * `MessageGateway` (invariant 5). Which one is `createGateway`'s decision: the
  * default prints the text, and only `SMS_PROVIDER=twilio` delivers it.
  */
-
-const MS_PER_SECOND = 1000;
 
 async function main(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).

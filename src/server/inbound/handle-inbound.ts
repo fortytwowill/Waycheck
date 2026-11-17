@@ -2,10 +2,12 @@ import { insertInbound } from '../db/repo/message-log';
 import { findCompanyBySmsNumber, findPersonByPhone } from '../db/repo/person';
 import type { Deps } from '../deps';
 import type { PendingJob } from '../jobs/queues';
+import { enqueueAll } from '../outbox';
+import { routeApproverText } from './approver-flow';
 import { routeTravellerText } from './declaration-flow';
 
 /**
- * The only entry for an inbound text, whether it comes from `pnpm sim` or, in a
+ * The only entry for an inbound text, whether it comes from `bun run sim` or, in a
  * later child issue, the Twilio webhook.
  *
  * One transaction covers recording the text, the transition it causes and the
@@ -26,7 +28,8 @@ export type InboundIgnoredReason =
   | 'unknown_sender'
   | 'duplicate'
   | 'not_a_traveller'
-  | 'no_consent';
+  | 'no_consent'
+  | 'no_pending_approval';
 
 export interface InboundResult {
   readonly handled: boolean;
@@ -75,6 +78,24 @@ export async function handleInbound(deps: Deps, msg: InboundText): Promise<Inbou
       return IGNORED('unknown_sender');
     }
 
+    if (sender.role === 'approver') {
+      const handled = await routeApproverText({
+        deps,
+        exec: tx,
+        company,
+        approver: sender,
+        body: msg.body,
+        inboundId: inbound.id,
+        now,
+        jobs,
+      });
+      if (handled) return { handled: true } satisfies InboundResult;
+      log.info('inbound text from an Approver with no Approval waiting, logged and ignored', {
+        personId: sender.id,
+      });
+      return IGNORED('no_pending_approval');
+    }
+
     if (sender.role !== 'traveller') {
       // A Monitor acknowledging or closing a Journey is the console child issue.
       log.info('inbound text from a Monitor, logged and ignored in this slice', {
@@ -107,9 +128,7 @@ export async function handleInbound(deps: Deps, msg: InboundText): Promise<Inbou
     return { handled: true } satisfies InboundResult;
   });
 
-  for (const job of jobs) {
-    await deps.enqueue(job.queue, job.payload, job.options);
-  }
+  await enqueueAll(deps.enqueue, jobs);
 
   return result;
 }

@@ -62,7 +62,9 @@ export async function sendDirect(
     }));
   } catch (error: unknown) {
     const reason = error instanceof SendFailedError ? error.message : String(error);
-    await markFailed(deps.db, row.id, reason, now);
+    // The row was born `sending` with this worker's claim (`attempts` 1), and
+    // the sweep never recovers Watchdog rows, so the claim always holds.
+    await markFailed(deps.db, row, reason, now);
     // Invariant 1: a failed alert leaves a `failed` row and an error line.
     deps.log.error('watchdog: a direct send failed', {
       messageId: row.id,

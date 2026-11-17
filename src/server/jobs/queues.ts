@@ -31,6 +31,16 @@ export const QUEUE_PAYLOADS = {
   'checkin.voice.window': z.object({ checkInId: z.uuid() }),
   'arrival.prompt': journeyId,
   'arrival.alert': journeyId,
+  /**
+   * Asks the outside sources about a declared Journey and stores the answers for
+   * audit; never changes the Risk Score (`docs/adr/0011`).
+   */
+  'sources.check': journeyId,
+  /**
+   * The Approver asked at `position` has had `APPROVAL_TIMEOUT_MIN` to answer: ask
+   * the next one, or deny the extension when nobody is left.
+   */
+  'approval.timeout': z.object({ approvalId: z.uuid(), position: z.number().int().positive() }),
 } as const;
 
 export type QueueName = keyof typeof QUEUE_PAYLOADS;

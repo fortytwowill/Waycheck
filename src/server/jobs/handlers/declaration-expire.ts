@@ -1,8 +1,9 @@
 import { findById, transitionJourney } from '../../db/repo/journey';
 import type { Deps } from '../../deps';
 import { journeyClosed } from '../../domain/messages';
-import { queueText } from '../../outbox';
+import { enqueueAll, queueText } from '../../outbox';
 import { QUEUE_PAYLOADS, type PendingJob } from '../queues';
+import { MS_PER_MINUTE } from '../../clock';
 
 /**
  * Closes a declaration the Traveller stopped answering.
@@ -14,8 +15,6 @@ import { QUEUE_PAYLOADS, type PendingJob } from '../queues';
  * Safety invariant 3: the state and the idle age are both re-read, so a job that
  * runs twice, or runs after the Traveller answered again, does nothing.
  */
-
-const MS_PER_MINUTE = 60_000;
 
 export async function runDeclarationExpire(deps: Deps, payload: unknown): Promise<void> {
   const { journeyId } = QUEUE_PAYLOADS['declaration.expire'].parse(payload);
@@ -54,7 +53,5 @@ export async function runDeclarationExpire(deps: Deps, payload: unknown): Promis
     log.info('declaration expired after the idle limit');
   });
 
-  for (const job of jobs) {
-    await deps.enqueue(job.queue, job.payload, job.options);
-  }
+  await enqueueAll(deps.enqueue, jobs);
 }

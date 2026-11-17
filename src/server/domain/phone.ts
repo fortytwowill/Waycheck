@@ -17,6 +17,9 @@ export interface PhoneError {
   readonly code: PhoneErrorCode;
 }
 
+/** The shape `parsePhone` stores: `+`, a non-zero digit, then 7 to 14 more digits. */
+export const E164 = /^\+[1-9]\d{7,14}$/;
+
 const NANP_DIGITS = 10;
 /** The NANP forbids 0 and 1 as the leading digit of an area code or an exchange. */
 const NANP_LEADING = /^[2-9]/;

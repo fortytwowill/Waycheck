@@ -8,10 +8,11 @@ import {
   markSent,
   releaseForRetry,
 } from '../../db/repo/message-log';
+import type { MessageLog } from '../../db/schema';
 import type { Deps } from '../../deps';
+import type { Logger } from '../../log';
 import { QUEUE_PAYLOADS } from '../queues';
-
-const MS_PER_MINUTE = 60_000;
+import { addMinutes } from '../../clock';
 
 /**
  * Sends one queued message. The outbox half that talks to the gateway.
@@ -54,7 +55,16 @@ export async function runMessageSend(deps: Deps, payload: unknown): Promise<void
             body: target.body,
           });
     const sentAt = deps.clock.now();
-    await markSent(deps.db, messageId, providerSid, sentAt);
+    if (!(await markSent(deps.db, messageId, providerSid, sentAt))) {
+      // The text went out twice: the sweep handed this slow call's row to
+      // another worker, which has already recorded its own send.
+      log.warn('message sent, but another worker had already recorded this row', {
+        purpose: claimed.purpose,
+        attempts: claimed.attempts,
+        providerSid,
+      });
+      return;
+    }
     log.info('message sent', {
       purpose: claimed.purpose,
       to: target.toPhone,
@@ -70,33 +80,61 @@ export async function runMessageSend(deps: Deps, payload: unknown): Promise<void
         'message.confirm',
         { messageId },
         {
-          startAfter: new Date(sentAt.getTime() + deps.config.deliveryWaitMin * MS_PER_MINUTE),
+          startAfter: addMinutes(sentAt, deps.config.deliveryWaitMin),
           singletonKey: `message.confirm:${messageId}`,
         },
       );
     }
   } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
+    await recordFailedAttempt(deps, log, claimed, target.toPhone, error);
+  }
+}
 
-    if (claimed.attempts >= MAX_SEND_ATTEMPTS) {
-      await markFailed(deps.db, messageId, reason, deps.clock.now());
-      log.error('message failed permanently; nobody will receive it', {
-        purpose: claimed.purpose,
-        to: target.toPhone,
-        attempts: claimed.attempts,
-        error: reason,
-      });
-      // Terminal: rethrowing would make the job runner retry a message that
-      // has already been given up on and recorded.
-      return;
-    }
+/**
+ * The failed half of a send: retry or give up, but only while this worker still
+ * holds the claim. Rethrows on a retry so the job runner tries again.
+ */
+async function recordFailedAttempt(
+  deps: Deps,
+  log: Logger,
+  claimed: MessageLog,
+  to: string,
+  error: unknown,
+): Promise<void> {
+  const reason = error instanceof Error ? error.message : String(error);
+  const giveUp = claimed.attempts >= MAX_SEND_ATTEMPTS;
+  const now = deps.clock.now();
+  const held = giveUp
+    ? await markFailed(deps.db, claimed, reason, now)
+    : await releaseForRetry(deps.db, claimed, reason, now);
 
-    await releaseForRetry(deps.db, messageId, reason, deps.clock.now());
-    log.warn('message send failed; will retry', {
+  if (!held) {
+    // The sweep gave this slow call's row to another worker, whose result
+    // stands. Nothing here to retry or record.
+    log.warn('message send failed after another worker took over the row; leaving it to them', {
       purpose: claimed.purpose,
       attempts: claimed.attempts,
       error: reason,
     });
-    throw error;
+    return;
   }
+
+  if (giveUp) {
+    log.error('message failed permanently; nobody will receive it', {
+      purpose: claimed.purpose,
+      to,
+      attempts: claimed.attempts,
+      error: reason,
+    });
+    // Terminal: rethrowing would make the job runner retry a message that
+    // has already been given up on and recorded.
+    return;
+  }
+
+  log.warn('message send failed; will retry', {
+    purpose: claimed.purpose,
+    attempts: claimed.attempts,
+    error: reason,
+  });
+  throw error;
 }

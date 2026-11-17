@@ -72,15 +72,6 @@ export function mapCallStatus(raw: string): DeliveryStatus | undefined {
 }
 
 /**
- * Whether a row in `status` can still move. `delivered`, `undelivered` and
- * `failed` are terminal: Twilio can deliver receipts out of order, and a late
- * `sent` must not erase a `delivered` that already arrived.
- */
-export function isTerminalStatus(status: MessageStatus): boolean {
-  return status === 'delivered' || status === 'undelivered' || status === 'failed';
-}
-
-/**
  * The purposes whose delivery is tracked and escalated.
  *
  * Only the alerts. A Check-in prompt that goes astray is handled by the
@@ -91,6 +82,8 @@ export function isTerminalStatus(status: MessageStatus): boolean {
 export const CONFIRMED_PURPOSES: readonly string[] = [
   'monitor_alert_missed_checkin',
   'monitor_alert_not_arrived',
+  // A denied Arrival Extension is an alert like any other: the Monitor must call.
+  'monitor_alert_extension_denied',
   // `SPEC.md` Reliability 2: "An unconfirmed Check-in prompt skips straight to
   // the Voice Confirmation." It is tracked for that one reason, and escalates
   // differently from an alert: see `CHECKIN_PROMPT_PURPOSE` below.

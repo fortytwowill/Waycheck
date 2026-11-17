@@ -1,8 +1,10 @@
-import { findById, findJourneyParties, transitionCheckIn } from '../../db/repo/check-in';
+import { transitionCheckIn } from '../../db/repo/check-in';
 import { insertOutbound } from '../../db/repo/message-log';
 import type { Deps } from '../../deps';
 import { checkInPrompt } from '../../domain/messages';
 import { QUEUE_PAYLOADS } from '../queues';
+import { loadCheckInForJob } from '../job-guards';
+import { addMinutes } from '../../clock';
 
 /**
  * Asks a Traveller for one Check-in, at its due time.
@@ -14,44 +16,17 @@ import { QUEUE_PAYLOADS } from '../queues';
  * about, or a text with no Check-in behind it.
  */
 
-const MS_PER_MINUTE = 60_000;
-
 export async function runCheckInPrompt(deps: Deps, payload: unknown): Promise<void> {
   const { checkInId } = QUEUE_PAYLOADS['checkin.prompt'].parse(payload);
   const log = deps.log.child({ checkInId });
   const now = deps.clock.now();
 
-  const current = await findById(deps.db, checkInId);
-  if (!current) {
-    // Invariant 1: never swallow. A job for a row that does not exist is a bug,
-    // and a throw leaves the failure on the record.
-    throw new Error(`checkin.prompt: check_in ${checkInId} does not exist`);
-  }
-
-  if (current.state !== 'scheduled') {
-    log.debug('checkin.prompt: the Check-in has already been prompted or answered', {
-      state: current.state,
-    });
-    return;
-  }
-
-  const parties = await findJourneyParties(deps.db, current.journeyId);
-  if (!parties) {
-    throw new Error(
-      `checkin.prompt: journey ${current.journeyId} is missing its Company, Traveller or Monitor`,
-    );
-  }
-
-  const { journey } = parties;
-  if (journey.state !== 'underway') {
-    // Arrived, so nothing is owed. Correctness comes from this check rather than
-    // from cancelling the job (docs/BACKEND.md, rules for every handler).
-    log.debug('checkin.prompt: the Journey is no longer underway', {
-      journeyId: journey.id,
-      state: journey.state,
-    });
-    return;
-  }
+  const loaded = await loadCheckInForJob(deps, 'checkin.prompt', log, checkInId, 'scheduled');
+  if (!loaded) return;
+  const {
+    current,
+    parties: { journey },
+  } = loaded;
 
   const queued = await deps.db.transaction(async (tx) => {
     await transitionCheckIn(tx, current, 'prompted', { promptSentAt: now }, now);
@@ -81,7 +56,7 @@ export async function runCheckInPrompt(deps: Deps, payload: unknown): Promise<vo
     'checkin.window',
     { checkInId },
     {
-      startAfter: new Date(now.getTime() + deps.config.checkInReplyWindowMin * MS_PER_MINUTE),
+      startAfter: addMinutes(now, deps.config.checkInReplyWindowMin),
       singletonKey: `checkin.window:${checkInId}`,
     },
   );

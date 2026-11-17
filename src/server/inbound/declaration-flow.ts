@@ -5,9 +5,16 @@ import {
   transitionJourney,
   type JourneyPatch,
 } from '../db/repo/journey';
-import { findSoleMonitor } from '../db/repo/person';
-import type { Journey } from '../db/schema';
-import { answerStep, type DeclaredSoFar, type StepOutcome } from '../domain/declaration';
+import { findDeclaredCondition, upsertDeclaredCondition } from '../db/repo/declared-condition';
+import { linkInboundToJourney } from '../db/repo/message-log';
+import { findCompanyMonitor } from '../db/repo/person';
+import type { DeclaredCondition, DeclarationStep, Journey } from '../db/schema';
+import {
+  answerStep,
+  firstUnansweredStep,
+  type DeclaredSoFar,
+  type StepOutcome,
+} from '../domain/declaration';
 import {
   declarationBlocked,
   declarationQuestion,
@@ -16,7 +23,9 @@ import {
   journeyClosed,
 } from '../domain/messages';
 import { classifyReply } from '../domain/reply';
-import { addMinutes, reply, type FlowContext } from './flow-context';
+import { riskScore } from '../domain/risk-score';
+import { reply, type FlowContext } from './flow-context';
+import { addMinutes } from '../clock';
 import { routeJourneyText } from './journey-flow';
 
 /**
@@ -37,12 +46,21 @@ function armIdleTimer(ctx: FlowContext, journeyId: string): void {
 }
 
 /** The answers already on the row, in the shape the domain function expects. */
-function declaredSoFar(row: Journey): DeclaredSoFar {
+function declaredSoFar(row: Journey, condition: DeclaredCondition | undefined): DeclaredSoFar {
   return {
     startPoint: row.startPoint ?? undefined,
     destination: row.destination ?? undefined,
     departure: row.plannedDeparture ?? undefined,
     arrival: row.expectedArrival ?? undefined,
+    minutesSlept: condition?.minutesSlept ?? undefined,
+    physicalCondition: condition?.physicalCondition ?? undefined,
+    mentalCondition: condition?.mentalCondition ?? undefined,
+    declaredWeather: row.declaredWeather ?? undefined,
+    declaredWeatherNote: row.declaredWeatherNote ?? undefined,
+    declaredRoad: row.declaredRoad ?? undefined,
+    declaredRoadNote: row.declaredRoadNote ?? undefined,
+    nightTravel: row.nightTravel ?? undefined,
+    phoneCoverage: row.phoneCoverage ?? undefined,
     handsFree: row.handsFree ?? undefined,
   };
 }
@@ -53,25 +71,80 @@ function patchFrom(declared: DeclaredSoFar): JourneyPatch {
     destination: declared.destination,
     plannedDeparture: declared.departure,
     expectedArrival: declared.arrival,
+    declaredWeather: declared.declaredWeather,
+    declaredWeatherNote: declared.declaredWeatherNote,
+    declaredRoad: declared.declaredRoad,
+    declaredRoadNote: declared.declaredRoadNote,
+    nightTravel: declared.nightTravel,
+    phoneCoverage: declared.phoneCoverage,
     handsFree: declared.handsFree,
   };
 }
 
 async function openDeclaration(ctx: FlowContext): Promise<void> {
-  const monitor = await findSoleMonitor(ctx.exec, ctx.company.id);
+  const monitor = await findCompanyMonitor(ctx.exec, ctx.company.id);
   const opened = await createDeclaring(
     ctx.exec,
     { companyId: ctx.company.id, travellerId: ctx.traveller.id, monitorId: monitor.id },
     ctx.now,
   );
+  await linkInboundToJourney(ctx.exec, ctx.inboundId, opened.id, ctx.now);
 
   await reply(ctx, 'declaration_question', declarationQuestion('start_point'), opened.id);
   armIdleTimer(ctx, opened.id);
 }
 
 /** A declaration that reached the last answer. Nothing is watched until START. */
-async function makeReady(ctx: FlowContext, active: Journey, patch: JourneyPatch): Promise<void> {
-  const ready = await transitionJourney(ctx.exec, active, 'ready', patch, ctx.now);
+async function makeReady(
+  ctx: FlowContext,
+  active: Journey,
+  declared: DeclaredSoFar,
+  patch: JourneyPatch,
+): Promise<void> {
+  const {
+    departure,
+    arrival,
+    minutesSlept,
+    physicalCondition,
+    mentalCondition,
+    declaredWeather,
+    declaredRoad,
+    nightTravel,
+    phoneCoverage,
+  } = declared;
+  if (
+    !departure ||
+    !arrival ||
+    minutesSlept === undefined ||
+    physicalCondition === undefined ||
+    mentalCondition === undefined ||
+    !declaredWeather ||
+    !declaredRoad ||
+    !nightTravel ||
+    !phoneCoverage
+  ) {
+    throw new Error(`Journey ${active.id} reached ready without a complete declaration`);
+  }
+
+  // Only what the Traveller texted scores (docs/adr/0011). The outside sources
+  // are checked after this commits and stored for audit.
+  const score = riskScore({
+    minutesSlept,
+    physicalCondition,
+    mentalCondition,
+    declaredWeather,
+    declaredRoad,
+    nightTravel,
+    phoneCoverage,
+    durationMs: arrival.getTime() - departure.getTime(),
+  });
+  const ready = await transitionJourney(
+    ctx.exec,
+    active,
+    'ready',
+    { ...patch, riskScore: score },
+    ctx.now,
+  );
 
   if (!ready.plannedDeparture || !ready.expectedArrival || !ready.startPoint || !ready.destination) {
     // The declaration cannot complete without all four; reaching here would mean
@@ -100,21 +173,45 @@ async function makeReady(ctx: FlowContext, active: Journey, patch: JourneyPatch)
       singletonKey: ready.id,
     },
   });
+
+  // After the commit, ask the outside sources and store what they say for audit.
+  // This never changes the score or holds the Traveller up.
+  ctx.jobs.push({
+    queue: 'sources.check',
+    payload: { journeyId: ready.id },
+    options: { singletonKey: `sources.check:${ready.id}` },
+  });
 }
 
 async function acceptAnswer(
   ctx: FlowContext,
   active: Journey,
+  step: DeclarationStep,
   outcome: Extract<StepOutcome, { kind: 'accepted' }>,
 ): Promise<void> {
+  if (step === 'hours_slept' || step === 'physical_condition' || step === 'mental_condition') {
+    const { minutesSlept, physicalCondition, mentalCondition } = outcome.declared;
+    await upsertDeclaredCondition(
+      ctx.exec,
+      active.id,
+      { minutesSlept, physicalCondition, mentalCondition },
+      ctx.now,
+    );
+  }
+
   const patch: JourneyPatch = {
     ...patchFrom(outcome.declared),
     badInputCount: 0,
     lastInboundAt: ctx.now,
   };
 
-  if (!outcome.nextStep) {
-    await makeReady(ctx, active, patch);
+  // Ask the first step still unanswered. Normally that is simply the next
+  // question. A declaration begun before the road and night questions existed
+  // reaches its last answer without them: it is asked those two, and nothing it
+  // already answered, rather than being scored with a hole in it.
+  const next = firstUnansweredStep(outcome.declared);
+  if (!next) {
+    await makeReady(ctx, active, outcome.declared, patch);
     return;
   }
 
@@ -122,10 +219,10 @@ async function acceptAnswer(
     ctx.exec,
     active,
     'declaring',
-    { ...patch, declarationStep: outcome.nextStep },
+    { ...patch, declarationStep: next },
     ctx.now,
   );
-  await reply(ctx, 'declaration_question', declarationQuestion(outcome.nextStep), updated.id);
+  await reply(ctx, 'declaration_question', declarationQuestion(next), updated.id);
   armIdleTimer(ctx, updated.id);
 }
 
@@ -186,12 +283,12 @@ async function answerDeclaration(ctx: FlowContext, active: Journey): Promise<voi
   const outcome = answerStep(step, ctx.body, {
     now: ctx.now,
     zone: ctx.company.timeZone,
-    declared: declaredSoFar(active),
+    declared: declaredSoFar(active, await findDeclaredCondition(ctx.exec, active.id)),
   });
 
   switch (outcome.kind) {
     case 'accepted':
-      await acceptAnswer(ctx, active, outcome);
+      await acceptAnswer(ctx, active, step, outcome);
       return;
     case 'blocked':
       await closeJourney(
@@ -217,6 +314,8 @@ async function answerDeclaration(ctx: FlowContext, active: Journey): Promise<voi
 export async function routeTravellerText(ctx: FlowContext): Promise<void> {
   const active = await findActiveByTraveller(ctx.exec, ctx.traveller.id);
   const replyClass = classifyReply(ctx.body);
+
+  if (active) await linkInboundToJourney(ctx.exec, ctx.inboundId, active.id, ctx.now);
 
   if (!active) {
     if (replyClass === 'JOURNEY') {

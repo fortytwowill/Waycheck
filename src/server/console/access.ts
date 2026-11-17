@@ -1,11 +1,11 @@
 import { eq } from 'drizzle-orm';
 
 import type { Executor } from '../db/client';
-import { authMember, authSession } from '../db/schema';
+import { authMember, authSession, authUser } from '../db/schema';
 
 /**
- * The Console's role gate (`SPEC.md` UI): the Live Board is for Monitors and
- * Admins. A session token is the cookie Better Auth sets on sign-in; this is a
+ * The Console's role gate (`SPEC.md` UI): the Live Board is for Monitors,
+ * Approvers and Admins. A session token is the cookie Better Auth sets on sign-in; this is a
  * pure database lookup so the gate is testable without the auth runtime.
  *
  * A user may hold memberships in several Companies later; today a member's
@@ -24,8 +24,31 @@ export type BoardAccess =
       readonly reason: 'no_session' | 'expired' | 'no_organization' | 'forbidden';
     };
 
-/** Roles that may open the Live Board. `owner` is an Admin by definition. */
-const BOARD_ROLES: Record<string, true> = { owner: true, admin: true, monitor: true };
+/**
+ * What each Console role may do, and the one place it is written down. A role
+ * missing from this table may open nothing. Approvers read the board to reach a
+ * Traveller's risk evaluation but do not act on a Journey.
+ */
+const ROLE_POWERS: Readonly<Record<string, { readonly act: boolean; readonly manage: boolean }>> = {
+  admin: { act: true, manage: true },
+  monitor: { act: true, manage: false },
+  approver: { act: false, manage: false },
+};
+
+/** Roles that may close a Journey or add time to it. */
+export function canActOnJourneys(role: string): boolean {
+  return ROLE_POWERS[role]?.act === true;
+}
+
+/** The one role that manages a Company: Settings, Travellers, invitations and the contact lists. */
+export function isAdmin(role: string): boolean {
+  return ROLE_POWERS[role]?.manage === true;
+}
+
+/** A refusal that means "sign in" rather than "this is not for you". */
+export function needsSignIn(access: Extract<BoardAccess, { allowed: false }>): boolean {
+  return access.reason === 'no_session' || access.reason === 'expired';
+}
 
 /** Reads Better Auth's session cookie out of a request's Cookie header. */
 export function sessionTokenFromCookieHeader(header: string | null): string | undefined {
@@ -45,21 +68,25 @@ export function sessionTokenFromCookieHeader(header: string | null): string | un
   return undefined;
 }
 
+/** The session a token names, live or not; `undefined` when the token names none. */
+export async function findSession(
+  exec: Executor,
+  sessionToken: string,
+): Promise<{ readonly userId: string; readonly expiresAt: Date } | undefined> {
+  const [session] = await exec
+    .select({ userId: authSession.userId, expiresAt: authSession.expiresAt })
+    .from(authSession)
+    .where(eq(authSession.token, sessionToken))
+    .limit(1);
+  return session;
+}
+
 export async function resolveBoardAccess(
   exec: Executor,
   sessionToken: string | undefined,
   now: Date,
 ): Promise<BoardAccess> {
-  if (!sessionToken) {
-    return { allowed: false, reason: 'no_session' };
-  }
-
-  const rows = await exec
-    .select({ userId: authSession.userId, expiresAt: authSession.expiresAt })
-    .from(authSession)
-    .where(eq(authSession.token, sessionToken))
-    .limit(1);
-  const session = rows[0];
+  const session = sessionToken ? await findSession(exec, sessionToken) : undefined;
   if (!session) {
     return { allowed: false, reason: 'no_session' };
   }
@@ -76,7 +103,7 @@ export async function resolveBoardAccess(
   if (!membership) {
     return { allowed: false, reason: 'no_organization' };
   }
-  if (!BOARD_ROLES[membership.role]) {
+  if (!Object.hasOwn(ROLE_POWERS, membership.role)) {
     return { allowed: false, reason: 'forbidden' };
   }
 
@@ -88,27 +115,31 @@ export async function resolveBoardAccess(
   };
 }
 
-/** Roles that may manage Company configuration: credentials and contacts. */
-const ADMIN_ROLES: Record<string, true> = { owner: true, admin: true };
-
-export type SettingsAccess =
-  | { readonly allowed: true; readonly companyId: string; readonly userId: string }
-  | {
-      readonly allowed: false;
-      readonly reason: 'no_session' | 'expired' | 'no_organization' | 'forbidden';
-    };
+/** The name a signed-in user goes by in texts and Reports: their name, or their email. */
+export async function findConsoleUserName(exec: Executor, userId: string): Promise<string> {
+  const [user] = await exec
+    .select({ name: authUser.name, email: authUser.email })
+    .from(authUser)
+    .where(eq(authUser.id, userId));
+  if (!user) throw new Error(`Console user ${userId} does not exist`);
+  return user.name.trim() || user.email;
+}
 
 /**
- * The Settings gate: stricter than the board — configuration (credentials,
- * contacts, fallbacks) is an Admin-and-owner surface. Monitors are refused.
+ * Whether this signed-in user is the platform operator: the one person whose
+ * email is `OPERATOR_EMAIL`. Settings that belong to the whole platform, not one
+ * Company, are theirs alone. False when the address is unset.
  */
-export async function resolveSettingsAccess(
+export async function isPlatformOperator(
   exec: Executor,
-  sessionToken: string | undefined,
-  now: Date,
-): Promise<SettingsAccess> {
-  const board = await resolveBoardAccess(exec, sessionToken, now);
-  if (!board.allowed) return board;
-  if (!ADMIN_ROLES[board.role]) return { allowed: false, reason: 'forbidden' };
-  return { allowed: true, companyId: board.companyId, userId: board.userId };
+  userId: string,
+  operatorEmail: string | undefined,
+): Promise<boolean> {
+  const operator = operatorEmail?.trim().toLowerCase();
+  if (!operator) return false;
+  const [user] = await exec
+    .select({ email: authUser.email })
+    .from(authUser)
+    .where(eq(authUser.id, userId));
+  return user?.email.trim().toLowerCase() === operator;
 }

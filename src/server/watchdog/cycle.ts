@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 
-import type { Clock } from '../clock';
+import { addMinutes, type Clock } from '../clock';
 import type { Config } from '../config';
 import type { Database } from '../db/client';
 import {
@@ -10,6 +10,8 @@ import {
   findUnderwayJourneys,
   openOutage,
   readBeat,
+  recordBeat,
+  WATCHDOG_PROCESS,
   WORKER_PROCESS,
   type UnderwayJourney,
 } from '../db/repo/watchdog';
@@ -36,8 +38,6 @@ import { sendDirect } from './send-direct';
  * worker. Keeping the cycle here, with its ports injected, means the whole of
  * Degraded Mode is driven from a test without a timer or a second process.
  */
-
-const MS_PER_MINUTE = 60_000;
 
 export interface WatchdogDeps {
   readonly db: Database;
@@ -186,7 +186,11 @@ export async function runWatchdogCycle(deps: WatchdogDeps): Promise<HealthVerdic
     });
   }
 
-  const cutoff = new Date(now.getTime() - deps.config.jobOverdueGraceMin * MS_PER_MINUTE);
+  // Recorded before anything else can fail, so the Live Board can show when the
+  // next check is due.
+  await recordBeat(deps.db, WATCHDOG_PROCESS, now);
+
+  const cutoff = addMinutes(now, -deps.config.jobOverdueGraceMin);
   const [workerBeatAt, overdueJobs] = await Promise.all([
     readBeat(deps.db, WORKER_PROCESS),
     countOverdueJobs(deps.db, cutoff),

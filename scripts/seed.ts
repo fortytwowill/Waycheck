@@ -25,20 +25,24 @@ const COMPANY = {
   smsNumber: '+14035550100',
 } as const;
 
+/** Position 1 on the Monitor list: the Monitor. */
 const MONITOR = {
   name: 'Morgan Monitor',
   phone: '+14035550102',
+  email: 'monitor@example.com',
 } as const;
 
 const TRAVELLER = {
   name: 'Taylor Traveller',
   phone: '+14035550101',
+  email: null,
 } as const;
 
-/** Position 1 in the Company's Fallback list: tried after the Monitor. */
+/** Position 2 on the Monitor list: the first Fallback. */
 const FALLBACK = {
   name: 'Frankie Fallback',
   phone: '+14035550103',
+  email: 'frankie@example.com',
 } as const;
 
 async function main(): Promise<void> {
@@ -74,6 +78,7 @@ async function main(): Promise<void> {
           companyId: seededCompany.id,
           name: who.name,
           phone: who.phone,
+          email: who.email,
           role,
           consent: 'granted',
         })
@@ -81,6 +86,7 @@ async function main(): Promise<void> {
           target: [person.companyId, person.phone],
           set: {
             name: who.name,
+            email: who.email,
             role,
             consent: 'granted',
             updatedAt: sql`now()`,
@@ -90,7 +96,7 @@ async function main(): Promise<void> {
 
     // The Console's identity bootstrap (`docs/adr/0004`): the organization
     // shares the Company's UUID, and two sign-in identities wait for their
-    // first magic link — the owner-admin and the Monitor. Sign in with either
+    // first magic link — the Admin and the Monitor. Sign in with either
     // email and the Console opens with that role. Idempotent by email.
     const now = systemClock.now();
     await db
@@ -105,7 +111,7 @@ async function main(): Promise<void> {
       .onConflictDoNothing({ target: authOrganization.id });
 
     const consoleUsers = [
-      { id: 'auth-owner-test-co', email: 'owner@example.com', name: 'Test Co Owner', role: 'owner' },
+      { id: 'auth-owner-test-co', email: 'owner@example.com', name: 'Test Co Admin', role: 'admin' },
       { id: 'auth-monitor-test-co', email: 'monitor@example.com', name: MONITOR.name, role: 'monitor' },
     ] as const;
     for (const who of consoleUsers) {
@@ -133,25 +139,77 @@ async function main(): Promise<void> {
         .onConflictDoNothing({ target: [authMember.organizationId, authMember.userId] });
     }
 
-    // The Fallback list, so the escalation ladder has somebody to try after the
-    // Monitor. Nothing manages this list until the Settings page lands, so the
-    // seed is the only way to populate it.
-    const [fallbackPerson] = await db
-      .select({ id: person.id })
-      .from(person)
-      .where(and(eq(person.companyId, seededCompany.id), eq(person.phone, FALLBACK.phone)));
+    // The platform operator gets an Admin login to this Company, so the one
+    // setting only they may change (the Watchdog interval) is reachable.
+    const operatorEmail = process.env.OPERATOR_EMAIL?.trim().toLowerCase();
+    if (operatorEmail) {
+      // OPERATOR_EMAIL can change between seeds: move the existing operator row
+      // to the new address (unless somebody already holds it), then insert if
+      // none exists. Keyed on id, not email, so a re-seed never collides.
+      await db
+        .update(authUser)
+        .set({ email: operatorEmail, updatedAt: now })
+        .where(
+          and(
+            eq(authUser.id, 'auth-operator-test-co'),
+            sql`not exists (select 1 from auth_user u where u.email = ${operatorEmail})`,
+          ),
+        );
+      await db
+        .insert(authUser)
+        .values({
+          id: 'auth-operator-test-co',
+          name: 'Platform operator',
+          email: operatorEmail,
+          emailVerified: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+      const [operator] = await db
+        .select({ id: authUser.id })
+        .from(authUser)
+        .where(eq(authUser.email, operatorEmail));
+      if (!operator) throw new Error('Seed failed: the operator user was not found after insert.');
+      await db
+        .insert(authMember)
+        .values({
+          id: `member-${operator.id}`,
+          organizationId: seededCompany.id,
+          userId: operator.id,
+          role: 'admin',
+          createdAt: now,
+        })
+        .onConflictDoNothing({ target: [authMember.organizationId, authMember.userId] });
+    }
 
-    if (!fallbackPerson) {
-      throw new Error('Seed failed: the Fallback person was not found after upsert.');
+    // The Monitor list, so every new Journey has a Monitor and the escalation
+    // ladder has somebody to try after them. Position 1 is the Monitor, position
+    // 2 the first Fallback. `onConflictDoNothing` keeps an Admin's later order
+    // across a re-seed.
+    const listed = await db
+      .select({ id: person.id, phone: person.phone })
+      .from(person)
+      .where(
+        and(
+          eq(person.companyId, seededCompany.id),
+          sql`${person.phone} in (${MONITOR.phone}, ${FALLBACK.phone})`,
+        ),
+      );
+    const morgan = listed.find((who) => who.phone === MONITOR.phone);
+    const frankie = listed.find((who) => who.phone === FALLBACK.phone);
+
+    if (!morgan || !frankie) {
+      throw new Error('Seed failed: the Monitor or the Fallback was not found after upsert.');
     }
 
     await db
       .insert(fallback)
-      .values({ companyId: seededCompany.id, personId: fallbackPerson.id, position: 1 })
-      .onConflictDoUpdate({
-        target: [fallback.companyId, fallback.position],
-        set: { personId: fallbackPerson.id, updatedAt: sql`now()` },
-      });
+      .values([
+        { companyId: seededCompany.id, ladder: 'monitor', personId: morgan.id, position: 1 },
+        { companyId: seededCompany.id, ladder: 'monitor', personId: frankie.id, position: 2 },
+      ])
+      .onConflictDoNothing();
 
     const counts = await db.execute<{ companies: string; people: string }>(sql`
       select

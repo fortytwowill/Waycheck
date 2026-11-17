@@ -1,6 +1,7 @@
 import type { Deps } from '../deps';
 import { withSpan } from '../tracing';
 import type { HandlerRegistry } from './boss';
+import { runApprovalTimeout } from './handlers/approval-timeout';
 import { runArrivalAlert } from './handlers/arrival-alert';
 import { runArrivalPrompt } from './handlers/arrival-prompt';
 import { runCheckInPrompt } from './handlers/checkin-prompt';
@@ -11,12 +12,13 @@ import { runMessageConfirm } from './handlers/message-confirm';
 import { runMessageSend } from './handlers/message-send';
 import { runMessageSweep } from './handlers/message-sweep';
 import { runReadyExpire } from './handlers/ready-expire';
+import { runSourceCheck } from './handlers/source-check';
 
 /**
  * Every queue's handler, bound to one set of `Deps`.
  *
  * `HandlerRegistry` is a total record over `QueueName`, so a queue declared in
- * `queues.ts` with no handler here fails `pnpm typecheck` rather than waiting
+ * `queues.ts` with no handler here fails `bun run typecheck` rather than waiting
  * silently in the database for a worker that never listens to it.
  */
 export function createRegistry(deps: Deps): HandlerRegistry {
@@ -40,5 +42,9 @@ export function createRegistry(deps: Deps): HandlerRegistry {
       withSpan('job arrival.prompt', () => runArrivalPrompt(deps, payload)),
     'arrival.alert': (payload) =>
       withSpan('job arrival.alert', () => runArrivalAlert(deps, payload)),
+    'approval.timeout': (payload) =>
+      withSpan('job approval.timeout', () => runApprovalTimeout(deps, payload)),
+    'sources.check': (payload) =>
+      withSpan('job sources.check', () => runSourceCheck(deps, payload)),
   };
 }
