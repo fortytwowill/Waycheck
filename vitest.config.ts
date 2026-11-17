@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 /**
  * Open question 1 from issue #2, answered here: the coverage provider is v8,
@@ -18,6 +18,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // `._*` are the AppleDouble sidecars macOS writes beside every file on an
+    // ExFAT volume. They are not code.
+    exclude: [...configDefaults.exclude, '**/._*'],
     // Puts `.env` on process.env so the integration tests can find
     // DATABASE_URL_TEST. See tests/setup.ts.
     setupFiles: ['tests/setup.ts'],

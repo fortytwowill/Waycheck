@@ -5,24 +5,29 @@
   "type": "module",
   "license": "MIT",
   "engines": {
+    "bun": ">=1.4.4",
     "node": ">=22"
   },
-  "packageManager": "pnpm@11.8.0",
+  "packageManager": "bun@1.4.4",
+  "trustedDependencies": [
+    "esbuild",
+    "protobufjs"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "worker": "tsx --env-file-if-exists=.env src/worker.ts",
-    "watchdog": "tsx --env-file-if-exists=.env src/watchdog.ts",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio",
-    "seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
-    "sim": "tsx --env-file-if-exists=.env scripts/sim.ts",
-    "dev:tools": "docker compose --profile dev-tools up -d"
+    "dev": "bun --bun next dev",
+    "build": "bun --bun next build",
+    "start": "bun --bun next start",
+    "worker": "bun --env-file=.env src/worker.ts",
+    "watchdog": "bun --env-file=.env src/watchdog.ts",
+    "test": "bun --bun vitest run",
+    "typecheck": "bun --bun tsc --noEmit",
+    "lint": "bun --bun eslint .",
+    "db:generate": "bun --bun drizzle-kit generate",
+    "db:migrate": "bun --bun drizzle-kit migrate",
+    "db:studio": "bun --bun drizzle-kit studio",
+    "seed": "bun --env-file=.env scripts/seed.ts",
+    "sim": "bun --env-file=.env scripts/sim.ts",
+    "dev:tools": "kiri compose --profile dev-tools up -d"
   },
   "dependencies": {
     "@mantine/core": "9.7.5",
@@ -41,6 +46,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "twilio": "^6.3.0",
+    "write-excel-file": "4.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -51,7 +57,6 @@
     "drizzle-kit": "0.31.11",
     "eslint": "10.14.0",
     "eslint-config-next": "16.4.5",
-    "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.0"
   }

@@ -1,0 +1,14 @@
+# Bun never loads .env files by itself in this repo. Next.js, drizzle-kit and
+# tests/setup.ts load .env themselves; worker, watchdog, seed and sim pass
+# --env-file=.env. Same sources as before the move from Node.
+env = false
+
+[install]
+# Hoisted, not pnpm's isolated layout: under `bun run dev`, Next.js loads pg
+# (pg-boss's driver) through a symlink in .next/dev/node_modules, and Bun 1.4.4
+# resolves pg's own dependencies from the symlink's path, not the real one, so
+# isolated installs fail there with "Cannot find module 'pg-types'".
+linker = "hoisted"
+# One day, in seconds: the gate pnpm 11 applied by default.
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = ["twilio@6.3.0"]

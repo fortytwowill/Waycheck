@@ -1,0 +1,13 @@
+.git
+.next
+node_modules
+coverage
+.vitest
+.gstack
+.claude
+.env
+.env.*
+**/._*
+**/.DS_Store
+*.tsbuildinfo
+HANDOFF.md

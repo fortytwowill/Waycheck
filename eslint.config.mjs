@@ -18,6 +18,8 @@ const eslintConfig = defineConfig([
     'next-env.d.ts',
     'drizzle/**',
     'coverage/**',
+    // AppleDouble sidecars macOS writes on ExFAT volumes; not code.
+    '**/._*',
   ]),
 
   {
