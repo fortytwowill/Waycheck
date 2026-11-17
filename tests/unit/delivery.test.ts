@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isTerminalStatus, mapCallStatus, mapProviderStatus } from '@/server/domain/delivery';
+import { mapCallStatus, mapProviderStatus } from '@/server/domain/delivery';
 
 /**
  * Card: `SPEC.md` Reliability 1. An alert counts as delivered only on a
@@ -78,15 +78,5 @@ describe('mapCallStatus', () => {
 
   it('returns undefined for a status it does not know', () => {
     expect(mapCallStatus('whatever')).toBeUndefined();
-  });
-});
-
-describe('isTerminalStatus', () => {
-  it.each(['delivered', 'undelivered', 'failed'] as const)('holds %s terminal', (status) => {
-    expect(isTerminalStatus(status)).toBe(true);
-  });
-
-  it.each(['pending', 'sending', 'sent', 'received'] as const)('leaves %s open', (status) => {
-    expect(isTerminalStatus(status)).toBe(false);
   });
 });

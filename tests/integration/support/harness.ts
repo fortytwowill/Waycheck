@@ -3,7 +3,14 @@ import { sql } from 'drizzle-orm';
 import { FixedClock } from '@/server/clock';
 import { loadConfig, type Config } from '@/server/config';
 import { getDb, type Database } from '@/server/db/client';
-import { allTables, company, person, type Company, type Person } from '@/server/db/schema';
+import {
+  allTables,
+  company,
+  fallback,
+  person,
+  type Company,
+  type Person,
+} from '@/server/db/schema';
 import { FakeGateway } from '@/server/gateway/fake-gateway';
 import { LogMailer } from '@/server/mail/log-mailer';
 import { createLogger, type LogLevel, type Logger } from '@/server/log';
@@ -23,7 +30,7 @@ export function testDbUrl(): string {
   const url = process.env.DATABASE_URL_TEST;
   if (!url) {
     throw new Error(
-      'DATABASE_URL_TEST is not set. Copy .env.example to .env and run: docker compose up -d db-test',
+      'DATABASE_URL_TEST is not set. Copy .env.example to .env and run: kiri compose up -d db-test',
     );
   }
   return url;
@@ -142,7 +149,7 @@ export interface Fixture {
   readonly monitor: Person;
 }
 
-/** The same Company, Monitor and Traveller that `pnpm seed` creates. */
+/** The same Company, Monitor and Traveller that `bun run seed` creates. */
 export async function seedFixture(db: Database): Promise<Fixture> {
   const [seededCompany] = await db
     .insert(company)
@@ -173,6 +180,11 @@ export async function seedFixture(db: Database): Promise<Fixture> {
   const traveller = people.find((p) => p.role === 'traveller');
   const monitor = people.find((p) => p.role === 'monitor');
   if (!traveller || !monitor) throw new Error('fixture: the person insert returned no row');
+
+  // Position 1 on the Monitor list is the Monitor every new Journey gets.
+  await db
+    .insert(fallback)
+    .values({ companyId: seededCompany.id, ladder: 'monitor', personId: monitor.id, position: 1 });
 
   return { company: seededCompany, traveller, monitor };
 }

@@ -1,15 +1,32 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkInState, journeyState } from '@/server/db/schema';
-import type { CheckInState, JourneyState } from '@/server/db/schema';
+import { checkInState, consentStatus, journeyState, messageStatus } from '@/server/db/schema';
+import type {
+  ApprovalState,
+  CheckInState,
+  ConsentStatus,
+  EnrolmentState,
+  JourneyState,
+  MessageStatus,
+} from '@/server/db/schema';
 import {
   CHECK_IN_EDGES,
   InvalidTransitionError,
   JOURNEY_EDGES,
+  assertApprovalTransition,
   assertCheckInTransition,
+  assertConsentTransition,
   assertJourneyTransition,
+  assertMessageTransition,
+  canApprovalTransition,
+  assertEnrolmentTransition,
+  canConsentTransition,
+  canEnrolmentTransition,
   canCheckInTransition,
   canJourneyTransition,
+  canMessageTransition,
+  consentStatusesInto,
+  messageStatusesInto,
 } from '@/server/domain/transitions';
 
 /**
@@ -126,5 +143,129 @@ describe('the error a refused edge throws', () => {
 
   it('calls a missing Journey "none" rather than printing null', () => {
     expect(() => assertJourneyTransition(null, 'underway')).toThrow(/none/);
+  });
+});
+
+describe('approval edges', () => {
+  const STATES: readonly ApprovalState[] = ['pending', 'approved', 'denied', 'withdrawn'];
+  const ALLOWED: readonly (readonly [ApprovalState | null, ApprovalState])[] = [
+    [null, 'pending'],
+    ['pending', 'approved'],
+    ['pending', 'denied'],
+    ['pending', 'withdrawn'],
+  ];
+
+  // protects: an Approval is decided once; a decided one can never be flipped by a late text
+  // fails_when: an edge out of approved, denied or withdrawn is allowed, or a listed edge throws
+  // no_claim: does not prove the database row is written only through transitionApproval
+  it('allows exactly the listed edges and refuses every other pair', () => {
+    for (const from of [null, ...STATES]) {
+      for (const to of STATES) {
+        const listed = ALLOWED.some(([f, t]) => f === from && t === to);
+        expect(canApprovalTransition(from, to), `${from} -> ${to}`).toBe(listed);
+        if (listed) expect(() => assertApprovalTransition(from, to)).not.toThrow();
+        else expect(() => assertApprovalTransition(from, to)).toThrow(InvalidTransitionError);
+      }
+    }
+  });
+});
+
+describe('enrolment edges', () => {
+  const STATES: readonly EnrolmentState[] = ['invited', 'submitted', 'approved', 'rejected', 'cancelled'];
+  const ALLOWED: readonly (readonly [EnrolmentState | null, EnrolmentState])[] = [
+    [null, 'invited'],
+    ['invited', 'submitted'],
+    ['invited', 'cancelled'],
+    ['submitted', 'approved'],
+    ['submitted', 'rejected'],
+  ];
+
+  // protects: an Admin's decision is final and an unanswered link cannot be approved
+  // fails_when: an edge out of approved, rejected or cancelled is allowed, invited jumps to approved, or a listed edge throws
+  // no_claim: does not prove the database row is written only through transitionEnrolment
+  it('allows exactly the listed edges and refuses every other pair', () => {
+    for (const from of [null, ...STATES]) {
+      for (const to of STATES) {
+        const listed = ALLOWED.some(([f, t]) => f === from && t === to);
+        expect(canEnrolmentTransition(from, to), `${from} -> ${to}`).toBe(listed);
+        if (listed) expect(() => assertEnrolmentTransition(from, to)).not.toThrow();
+        else expect(() => assertEnrolmentTransition(from, to)).toThrow(InvalidTransitionError);
+      }
+    }
+  });
+});
+
+describe('message edges', () => {
+  const ALLOWED: readonly (readonly [MessageStatus | null, MessageStatus])[] = [
+    [null, 'pending'],
+    [null, 'sending'],
+    [null, 'received'],
+    ['pending', 'sending'],
+    ['pending', 'sent'],
+    ['sending', 'pending'],
+    ['sending', 'sent'],
+    ['sending', 'failed'],
+    ['sent', 'delivered'],
+    ['sent', 'undelivered'],
+    ['sent', 'failed'],
+  ];
+
+  // protects: the outbox lifecycle in docs/BACKEND.md; every conditional update in
+  //   message-log.ts takes its `where` from this table
+  // fails_when: a settled row (delivered, undelivered, failed, received) can move again, a
+  //   late `sent` can reach a row past `sent`, or a listed edge throws
+  // no_claim: does not prove a write holds the claim; that is outbox.test.ts
+  it('allows exactly the listed edges and refuses every other pair', () => {
+    for (const from of [null, ...messageStatus.enumValues]) {
+      for (const to of messageStatus.enumValues) {
+        const listed = ALLOWED.some(([f, t]) => f === from && t === to);
+        expect(canMessageTransition(from, to), `${from} -> ${to}`).toBe(listed);
+        if (listed) expect(() => assertMessageTransition(from, to)).not.toThrow();
+        else expect(() => assertMessageTransition(from, to)).toThrow(InvalidTransitionError);
+      }
+    }
+  });
+});
+
+describe('consent edges', () => {
+  const ALLOWED: readonly (readonly [ConsentStatus | null, ConsentStatus])[] = [
+    [null, 'granted'],
+    ['pending', 'granted'],
+    ['granted', 'granted'],
+    ['granted', 'revoked'],
+    ['revoked', 'granted'],
+  ];
+
+  // protects: re-enrolling a removed Traveller is a declared edge, and nothing revokes a
+  //   consent that was never granted
+  // fails_when: revoked to granted is dropped (re-enrolment breaks), pending or revoked can be
+  //   revoked, or a listed edge throws
+  // no_claim: does not prove the person row is written only after the Enrolment is approved
+  it('allows exactly the listed edges and refuses every other pair', () => {
+    for (const from of [null, ...consentStatus.enumValues]) {
+      for (const to of consentStatus.enumValues) {
+        const listed = ALLOWED.some(([f, t]) => f === from && t === to);
+        expect(canConsentTransition(from, to), `${from} -> ${to}`).toBe(listed);
+        if (listed) expect(() => assertConsentTransition(from, to)).not.toThrow();
+        else expect(() => assertConsentTransition(from, to)).toThrow(InvalidTransitionError);
+      }
+    }
+  });
+});
+
+describe('the from-states a conditional update matches', () => {
+  // protects: the SQL guards are the table, not a hand-written copy of it
+  // fails_when: a derived list misses an existing from-state, includes "no row yet", or
+  //   includes a state with no edge into the target
+  // no_claim: does not prove each repo function uses the derived list
+  it('are exactly the existing states with an edge into the target', () => {
+    for (const to of messageStatus.enumValues) {
+      const expected = messageStatus.enumValues.filter((from) => canMessageTransition(from, to));
+      expect([...messageStatusesInto(to)].sort(), to).toEqual([...expected].sort());
+    }
+    for (const to of consentStatus.enumValues) {
+      const expected = consentStatus.enumValues.filter((from) => canConsentTransition(from, to));
+      expect([...consentStatusesInto(to)].sort(), to).toEqual([...expected].sort());
+    }
   });
 });

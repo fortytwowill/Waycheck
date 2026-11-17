@@ -26,7 +26,7 @@ const savedDatabaseUrl = process.env.DATABASE_URL;
 
 function useTestDatabase(): void {
   process.env.DATABASE_URL = testDbUrl();
-  process.env.OPERATOR_EMAIL = 'ops@localhost';
+  process.env.OPERATOR_EMAIL = 'ops@example.com';
   delete process.env.SMTP_HOST;
   resetConfigCache();
 }
@@ -112,6 +112,7 @@ describe('the Bug Report endpoint', () => {
       reportRequest({ description: 'one too many', route: '/' }, '198.51.100.7'),
     );
     expect(sixth.status).toBe(429);
+    expect(Object.keys((await sixth.json()) as object)).toEqual(['error']);
 
     // A different ip is untouched.
     const otherRequest = reportRequest({ description: 'different ip', route: '/' }, '203.0.113.9');

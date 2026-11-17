@@ -260,3 +260,69 @@ describe('arrival.alert', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('an Arrival Extension moves the arrival round', () => {
+  const EXTRA_MIN = 90;
+
+  /** An underway Journey whose due time was moved EXTRA_MIN later by one extension. */
+  async function extendedJourney(): Promise<{ underway: Journey; newDue: Date }> {
+    const underway = await startJourney();
+    const newDue = minutesAfter(effectiveArrival(underway), EXTRA_MIN);
+    await harness.db
+      .update(journey)
+      .set({ arrivalExtendedTo: newDue, extensionCount: 1 })
+      .where(eq(journey.id, underway.id));
+    return { underway, newDue };
+  }
+
+  // protects: a prompt job left over from before the extension asks nobody early
+  // fails_when: the old prompt job fires at the old due time, so a Traveller is asked "Have you arrived?" while the Monitor agreed more time
+  // no_claim: does not cover job scheduling in pg-boss
+  it('sends nothing at the old due time, and one prompt under the round key at the new one', async () => {
+    const { underway, newDue } = await extendedJourney();
+
+    harness.clock.set(effectiveArrival(underway));
+    await runArrivalPrompt(harness.deps, { journeyId: underway.id });
+    expect(await outbound('arrival_prompt')).toHaveLength(0);
+
+    harness.clock.set(newDue);
+    await runArrivalPrompt(harness.deps, { journeyId: underway.id });
+    const [prompt, ...extra] = await outbound('arrival_prompt');
+    expect(extra).toHaveLength(0);
+    expect(prompt?.dedupeKey).toBe(`arrival_prompt:${underway.id}:x1`);
+    expect(harness.enqueued.find((job) => job.queue === 'arrival.alert')?.options?.singletonKey).toBe(
+      `arrival.alert:${underway.id}:x1`,
+    );
+  });
+
+  // protects: an alert job left from the earlier round cannot alert before the new prompt has had its wait
+  // fails_when: the alert fires with no prompt this round, or before the wait, or quotes the old time
+  // no_claim: does not cover the NO reply path
+  it('alerts only after the new prompt has waited, quoting the extended time', async () => {
+    const { underway, newDue } = await extendedJourney();
+
+    harness.clock.set(newDue);
+    await runArrivalAlert(harness.deps, { journeyId: underway.id });
+    expect(await outbound('monitor_alert_not_arrived')).toHaveLength(0);
+
+    await runArrivalPrompt(harness.deps, { journeyId: underway.id });
+    harness.clock.advanceMinutes(harness.config.arrivalAlertWaitMin - 1);
+    await runArrivalAlert(harness.deps, { journeyId: underway.id });
+    expect(await outbound('monitor_alert_not_arrived')).toHaveLength(0);
+
+    harness.clock.advanceMinutes(1);
+    await runArrivalAlert(harness.deps, { journeyId: underway.id });
+    const [alert, ...extra] = await outbound('monitor_alert_not_arrived');
+    expect(extra).toHaveLength(0);
+    expect(alert?.dedupeKey).toBe(`monitor_alert_not_arrived:${underway.id}:x1`);
+    expect(alert?.body).toBe(
+      monitorAlertNotArrived({
+        travellerName: fixture.traveller.name,
+        travellerPhone: fixture.traveller.phone,
+        destination: 'Edmonton',
+        expectedAt: newDue,
+        zone: fixture.company.timeZone,
+      }),
+    );
+  });
+});

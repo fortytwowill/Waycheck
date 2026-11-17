@@ -23,6 +23,7 @@ describe('loadConfig', () => {
 
     expect(config.checkInReplyWindowMin).toBe(15);
     expect(config.arrivalAlertWaitMin).toBe(45);
+    expect(config.approvalTimeoutMin).toBe(15);
   });
 
   // protects: the remaining declared defaults, including the new claim timeout
@@ -46,6 +47,7 @@ describe('loadConfig', () => {
       ...baseEnv,
       CHECKIN_REPLY_WINDOW_MIN: '2',
       ARRIVAL_ALERT_WAIT_MIN: '3',
+      APPROVAL_TIMEOUT_MIN: '7',
       DECLARATION_IDLE_MIN: '4',
       READY_EXPIRY_MIN: '5',
       SEND_CLAIM_TIMEOUT_MIN: '1',
@@ -53,6 +55,7 @@ describe('loadConfig', () => {
 
     expect(config.checkInReplyWindowMin).toBe(2);
     expect(config.arrivalAlertWaitMin).toBe(3);
+    expect(config.approvalTimeoutMin).toBe(7);
     expect(config.declarationIdleMin).toBe(4);
     expect(config.readyExpiryMin).toBe(5);
     expect(config.sendClaimTimeoutMin).toBe(1);
@@ -95,5 +98,13 @@ describe('loadConfig', () => {
   // no_claim: none beyond protects
   it('rejects an unrecognised NODE_ENV', () => {
     expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'prod' })).toThrow(ConfigError);
+  });
+
+  // protects: the platform operator being able to sign in with the configured address
+  // fails_when: an address the sign-in form refuses (ops@localhost) boots silently
+  // no_claim: does not prove mail is delivered
+  it('refuses an operator address with no domain and trims a valid one', () => {
+    expect(() => loadConfig({ ...baseEnv, OPERATOR_EMAIL: 'ops@localhost' })).toThrow(/OPERATOR_EMAIL/);
+    expect(loadConfig({ ...baseEnv, OPERATOR_EMAIL: ' Ops@Example.com ' }).operatorEmail).toBe('Ops@Example.com');
   });
 });

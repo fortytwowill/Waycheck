@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { resetConfigCache } from '@/server/config';
+import { recordBeat, WATCHDOG_PROCESS } from '@/server/db/repo/watchdog';
 import {
   authMember,
   authOrganization,
@@ -12,7 +13,7 @@ import {
   person,
 } from '@/server/db/schema';
 
-import { GET as board } from '../../app/api/console/live-board/route';
+import { GET as board, POST as boardRefresh } from '../../app/api/console/live-board/route';
 import {
   createHarness,
   seedFixture,
@@ -29,7 +30,7 @@ import {
  *     member's own Company
  *   fails_when: a missing, unknown or expired session reads the board, a
  *     member without a Console role reads it, or a member is served a Company
- *     they do not belong to
+ *     they do not belong to, or a leftover `owner` membership is served
  *   no_claim: does not prove the Better Auth sign-in flow itself (that is the
  *     vendor's), does not prove the page renders, and does not cover other
  *     console routes, which arrive with their own issues
@@ -166,7 +167,18 @@ describe('the Live Board role gate', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
-  it('serves the board to an owner', async () => {
+  it('serves the board to an Admin', async () => {
+    await enrol({
+      email: 'admin@example.com',
+      role: 'admin',
+      session: { token: 'token-admin' },
+    });
+
+    const response = await board(boardRequest('token-admin'));
+    expect(response.status).toBe(200);
+  });
+
+  it('refuses a membership still marked owner', async () => {
     await enrol({
       email: 'owner@example.com',
       role: 'owner',
@@ -174,6 +186,18 @@ describe('the Live Board role gate', () => {
     });
 
     const response = await board(boardRequest('token-owner'));
+    expect(response.status).toBe(403);
+    expect(ErrorBody.parse(await response.json()).reason).toBe('forbidden');
+  });
+
+  it('serves the board to an Approver, who reads it to reach a risk evaluation', async () => {
+    await enrol({
+      email: 'alex@example.com',
+      role: 'approver',
+      session: { token: 'token-approver' },
+    });
+
+    const response = await board(boardRequest('token-approver'));
     expect(response.status).toBe(200);
   });
 
@@ -282,5 +306,39 @@ describe('the Live Board role gate', () => {
     const response = await board(boardRequest('token-fixture'));
     const body = BoardResponse.parse(await response.json());
     expect(body.rows.map((row) => row.travellerName)).toEqual(['Taylor Traveller']);
+  });
+});
+
+describe('the Live Board refresh (POST)', () => {
+  function refreshRequest(sessionToken?: string): Request {
+    return new Request('http://localhost/api/console/live-board', {
+      method: 'POST',
+      headers: sessionToken ? { cookie: `better-auth.session_token=${sessionToken}` } : {},
+    });
+  }
+
+  it('refuses a request with no session', async () => {
+    const response = await boardRefresh(refreshRequest(undefined));
+    expect(response.status).toBe(401);
+  });
+
+  it('refuses a member with no Console role', async () => {
+    await enrol({ email: 'plain@example.com', role: 'member', session: { token: 'token-plain' } });
+
+    const response = await boardRefresh(refreshRequest('token-plain'));
+    expect(response.status).toBe(403);
+  });
+
+  it('serves a Monitor the board and says the Watchdog answered when it just checked', async () => {
+    await enrol({ email: 'morgan@example.com', role: 'monitor', session: { token: 'token-monitor' } });
+    // The route runs on the real clock, so the beat must be a real "just now".
+    await recordBeat(harness.db, WATCHDOG_PROCESS, new Date());
+    await seedUnderway();
+
+    const response = await boardRefresh(refreshRequest('token-monitor'));
+    expect(response.status).toBe(200);
+    const body = BoardResponse.extend({ watchdogAnswered: z.boolean() }).parse(await response.json());
+    expect(body.watchdogAnswered).toBe(true);
+    expect(body.rows).toHaveLength(1);
   });
 });

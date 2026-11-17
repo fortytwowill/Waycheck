@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseTime } from '@/server/domain/parse-time';
+import {
+  formatLocalDate,
+  localDayStart,
+  parseTime,
+  wallClockAsUtc,
+} from '@/server/domain/parse-time';
 
 const ZONE = 'America/Edmonton';
 
@@ -175,5 +180,28 @@ describe('parseTime', () => {
 
     expect(arrival.ok).toBe(true);
     expect(arrival.ok && arrival.value.toISOString()).toBe('2026-07-16T00:00:00.000Z');
+  });
+});
+
+describe('local date helpers', () => {
+  // protects: a Report period starts at the Company's local midnight, even on a DST change day
+  // fails_when: midnight is computed as UTC midnight or ignores the spring-forward offset
+  // no_claim: does not cover the fall-back day
+  it('finds local midnight on the spring-forward day', () => {
+    expect(localDayStart('2026-03-08', ZONE).toISOString()).toBe('2026-03-08T07:00:00.000Z');
+  });
+
+  // protects: the date a Journey is filed under is the local one, not the UTC one
+  // fails_when: 02:00Z on the 16th is reported as the 16th rather than the 15th
+  // no_claim: says nothing about display formatting
+  it('formats the local calendar date', () => {
+    expect(formatLocalDate(new Date('2026-07-16T02:00:00.000Z'), ZONE)).toBe('2026-07-15');
+  });
+
+  // protects: spreadsheet date cells read as the local wall clock the Monitor sees
+  // fails_when: the offset is not applied, or applied in the wrong direction
+  // no_claim: does not cover how the workbook library renders the cell
+  it('shifts an instant so its UTC reading is the local wall clock', () => {
+    expect(wallClockAsUtc(new Date('2026-07-15T16:00:00.000Z'), ZONE).getUTCHours()).toBe(10);
   });
 });

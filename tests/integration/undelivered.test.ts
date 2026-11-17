@@ -2,12 +2,14 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { insertOutbound, recordDeliveryReceipt } from '@/server/db/repo/message-log';
+import { reorderList } from '@/server/db/repo/person';
 import {
   checkIn,
   fallback,
   journey,
   messageLog,
   person,
+  type Journey,
   type MessageLog,
 } from '@/server/db/schema';
 import { runMessageConfirm } from '@/server/jobs/handlers/message-confirm';
@@ -51,12 +53,16 @@ beforeEach(async () => {
 });
 
 /** An alert queued the way a Check-in window job queues one. */
-async function queueAlert(purpose = 'monitor_alert_missed_checkin'): Promise<MessageLog> {
+async function queueAlert(
+  purpose = 'monitor_alert_missed_checkin',
+  journeyId?: string,
+): Promise<MessageLog> {
   const row = await insertOutbound(
     harness.db,
     {
       companyId: fixture.company.id,
       personId: fixture.monitor.id,
+      journeyId,
       purpose,
       body: 'Waycheck ALERT: Taylor Traveller did not answer check-in 1.',
       dedupeKey: `${purpose}:test-check-in`,
@@ -67,11 +73,8 @@ async function queueAlert(purpose = 'monitor_alert_missed_checkin'): Promise<Mes
   return row;
 }
 
-/** A Journey underway with one Check-in prompted and its prompt text queued. */
-async function underwayWithPromptedCheckIn(): Promise<{
-  readonly checkInId: string;
-  readonly promptId: string;
-}> {
+/** A Journey underway, declared with the fixture Monitor. */
+async function underwayJourney(): Promise<Journey> {
   const [active] = await harness.db
     .insert(journey)
     .values({
@@ -88,6 +91,15 @@ async function underwayWithPromptedCheckIn(): Promise<{
     })
     .returning();
   if (!active) throw new Error('fixture: the Journey insert returned no row');
+  return active;
+}
+
+/** A Journey underway with one Check-in prompted and its prompt text queued. */
+async function underwayWithPromptedCheckIn(): Promise<{
+  readonly checkInId: string;
+  readonly promptId: string;
+}> {
+  const active = await underwayJourney();
 
   const [prompted] = await harness.db
     .insert(checkIn)
@@ -209,9 +221,9 @@ describe('arming the confirmation', () => {
 });
 
 describe('the Fallback list', () => {
-  /** Adds a person and puts them at `position` in the Company's Fallback list. */
+  /** Adds a person and puts them at `position` on the Monitor list; position 1 is the Monitor. */
   async function addFallback(
-    position = 1,
+    position = 2,
   ): Promise<{ readonly id: string; readonly phone: string }> {
     const phone = `+1403555020${String(position)}`;
     const [extra] = await harness.db
@@ -292,26 +304,34 @@ describe('the Fallback list', () => {
     expect(harness.mailer.sent).toHaveLength(1);
   });
 
-  it('tells the operator rather than skipping a person when the positions have a gap', async () => {
-    // Positions need not be contiguous: only `(company_id, position)` is
-    // unique. With 1 and 3 configured, the ladder asks for position 2 and must
-    // not quietly treat the person at 3 as the one it meant.
-    await addFallback(1);
-    await addFallback(3);
-    await queueAlert();
+  // protects: `SPEC.md` Company configuration: an Admin may move someone else to the top of the Monitor list while a Journey is underway; that Journey's alert still goes to the Monitor it was declared with, then to everyone else once each
+  // fails_when: the Journey's own Monitor is alerted a second time as if they were a Fallback, or the person moved to the top is never tried
+  // no_claim: does not prove a text reaches a phone (FakeGateway stands in for Twilio)
+  it("skips the Journey's own Monitor when the list was reordered during the Journey", async () => {
+    const frankie = await addFallback();
+    const active = await underwayJourney();
+    // Declared with Morgan as Monitor; an Admin then moves Frankie to the top.
+    await reorderList(harness.db, fixture.company.id, 'monitor', [frankie.id, fixture.monitor.id]);
+    const alert = await queueAlert('monitor_alert_missed_checkin', active.id);
 
-    for (const index of [0, 1, 2, 3, 4, 5]) {
+    // Morgan, the Journey's own Monitor: the text, the SMS retry, then the call.
+    for (const index of [0, 1, 2]) {
       await exhaust((await rows())[index]?.id ?? '');
     }
 
+    const toFrankie = (await rows())[3];
+    expect(toFrankie?.dedupeKey).toBe(`${alert.dedupeKey ?? ''}:f1`);
+    expect(toFrankie?.personId).toBe(frankie.id);
+
+    // Frankie's three channels, then the operator: nobody is alerted twice.
+    for (const index of [3, 4, 5]) {
+      await exhaust((await rows())[index]?.id ?? '');
+    }
+
+    const all = await rows();
+    expect(all).toHaveLength(6);
+    expect(all.filter((row) => row.personId === fixture.monitor.id)).toHaveLength(3);
     expect(harness.mailer.sent).toHaveLength(1);
-    expect(
-      harness.logs.some(
-        (line) =>
-          line.level === 'error' &&
-          line.msg === 'the Fallback at this position has gone; ending the ladder',
-      ),
-    ).toBe(true);
   });
 });
 

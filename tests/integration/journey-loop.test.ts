@@ -6,6 +6,7 @@ import {
   arrivalThanks,
   checkInNoneDue,
   checkInReprompt,
+  monitorArrivalNotice,
   monitorWillCall,
 } from '@/server/domain/messages';
 import { handleInbound } from '@/server/inbound/handle-inbound';
@@ -102,7 +103,7 @@ function queued(queue: string) {
  */
 async function declareReady(arrivalWallTime = '17:30'): Promise<Journey> {
   harness.clock.set(START);
-  for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', arrivalWallTime, 'YES']) {
+  for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', arrivalWallTime, '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
     harness.clock.advanceSeconds(1);
     await text(body);
   }
@@ -312,6 +313,29 @@ describe('arrival', () => {
     expect(thanks?.journeyId).toBe(underway.id);
   });
 
+  // protects: the Monitor hears when their Traveller closes a Journey by text, once, in the fixed words
+  // fails_when: the notice is missing, goes to the wrong person, is sent twice, or names the wrong time
+  // no_claim: does not cover delivery, or the Monitor close from the Console
+  it('tells the Monitor once when the Traveller arrives', async () => {
+    const underway = await startJourney();
+    harness.clock.advanceMinutes(170);
+    await text('ARRIVED');
+
+    const [notice, ...extra] = await outbound('monitor_arrival_notice');
+    expect(extra).toHaveLength(0);
+    expect(notice).toMatchObject({
+      personId: fixture.monitor.id,
+      journeyId: underway.id,
+      dedupeKey: `monitor_arrival_notice:${underway.id}`,
+      body: monitorArrivalNotice({
+        travellerName: fixture.traveller.name,
+        destination: 'Red Deer',
+        arrivedAt: harness.clock.now(),
+        zone: fixture.company.timeZone,
+      }),
+    });
+  });
+
   it('treats YES as an arrival only once the prompt has been sent', async () => {
     const underway = await startJourney();
 
@@ -352,5 +376,23 @@ describe('arrival', () => {
     harness.clock.advanceMinutes(harness.config.arrivalAlertWaitMin);
     await runArrivalAlert(harness.deps, { journeyId: underway.id });
     expect(await outbound('monitor_alert_not_arrived')).toHaveLength(1);
+  });
+});
+
+describe('inbound texts and their Journey', () => {
+  // protects: a Journey's timeline can show the Traveller's own words, from JOURNEY onwards
+  // fails_when: an inbound row keeps a null journey_id after the Traveller has a Journey
+  // no_claim: older rows are not backfilled
+  it('links each Traveller text to the Journey it belongs to', async () => {
+    const underway = await startJourney();
+    harness.clock.advanceMinutes(10);
+    await text('OK');
+
+    const inbound = await harness.db
+      .select()
+      .from(messageLog)
+      .where(eq(messageLog.direction, 'inbound'));
+    expect(inbound.length).toBeGreaterThan(13);
+    expect(inbound.every((row) => row.journeyId === underway.id)).toBe(true);
   });
 });

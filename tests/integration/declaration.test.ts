@@ -2,7 +2,17 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { MAX_BAD_INPUT } from '@/server/config';
-import { fallback, journey, messageLog, person, type Journey, type MessageLog } from '@/server/db/schema';
+import {
+  declaredCondition,
+  fallback,
+  journey,
+  messageLog,
+  person,
+  type Journey,
+  type MessageLog,
+  type Person,
+} from '@/server/db/schema';
+import { removeFromList, reorderList } from '@/server/db/repo/person';
 import { declarationQuestion, journeyClosed } from '@/server/domain/messages';
 import { handleInbound } from '@/server/inbound/handle-inbound';
 import { runDeclarationExpire } from '@/server/jobs/handlers/declaration-expire';
@@ -80,12 +90,23 @@ function queued(queue: string): readonly unknown[] {
   return harness.enqueued.filter((job) => job.queue === queue);
 }
 
+/**
+ * Sleep 7 h, rested, calm, clear weather, dry roads, no night driving, covered:
+ * the seven Risk Score answers.
+ */
+async function answerRiskQuestions(
+  answers: readonly string[] = ['7', '1', '1', '1', '1', 'NO', 'YES'],
+): Promise<void> {
+  for (const answer of answers) await text(answer);
+}
+
 async function declareFully(): Promise<void> {
   await text('JOURNEY');
   await text('Calgary');
   await text('Red Deer');
   await text('14:30');
   await text('18:00');
+  await answerRiskQuestions();
   await text('YES');
 }
 
@@ -115,6 +136,20 @@ describe('the five questions', () => {
     await text('14:30');
     expect((await soleJourney()).declarationStep).toBe('arrival');
     await text('18:00');
+    expect((await soleJourney()).declarationStep).toBe('hours_slept');
+    await text('7');
+    expect((await soleJourney()).declarationStep).toBe('physical_condition');
+    await text('1');
+    expect((await soleJourney()).declarationStep).toBe('mental_condition');
+    await text('1');
+    expect((await soleJourney()).declarationStep).toBe('weather');
+    await text('1');
+    expect((await soleJourney()).declarationStep).toBe('road_conditions');
+    await text('1');
+    expect((await soleJourney()).declarationStep).toBe('night_travel');
+    await text('NO');
+    expect((await soleJourney()).declarationStep).toBe('phone_coverage');
+    await text('YES');
     expect((await soleJourney()).declarationStep).toBe('hands_free');
 
     const bodies = (await outbound()).map((row) => row.body);
@@ -123,32 +158,43 @@ describe('the five questions', () => {
       declarationQuestion('destination'),
       declarationQuestion('departure'),
       declarationQuestion('arrival'),
+      declarationQuestion('hours_slept'),
+      declarationQuestion('physical_condition'),
+      declarationQuestion('mental_condition'),
+      declarationQuestion('weather'),
+      declarationQuestion('road_conditions'),
+      declarationQuestion('night_travel'),
+      declarationQuestion('phone_coverage'),
       declarationQuestion('hands_free'),
     ]);
   });
 });
 
-describe('a Company with a Fallback configured', () => {
-  // GLOSSARY.md: a Fallback is a monitor-role person plus a row in the fallback
-  // list, so a Company that configured one always has two monitor-role people.
-  // The Monitor is the monitor-role person who is NOT on that list, and a
-  // configured Fallback must not stop a Journey being declared.
-  it('declares with the Monitor chosen and the Fallback left out of it', async () => {
-    const [frankie] = await harness.db
-      .insert(person)
-      .values({
-        companyId: fixture.company.id,
-        name: 'Frankie Fallback',
-        phone: '+14035550103',
-        role: 'monitor',
-        consent: 'granted',
-      })
-      .returning();
-    await harness.db.insert(fallback).values({
+/** Frankie Fallback, second on the Monitor list: the first Fallback. */
+async function addFrankie(): Promise<Person> {
+  const [frankie] = await harness.db
+    .insert(person)
+    .values({
       companyId: fixture.company.id,
-      personId: frankie?.id ?? '',
-      position: 1,
-    });
+      name: 'Frankie Fallback',
+      phone: '+14035550103',
+      role: 'monitor',
+      consent: 'granted',
+    })
+    .returning();
+  if (!frankie) throw new Error('fixture: the Fallback person insert returned no row');
+  await harness.db
+    .insert(fallback)
+    .values({ companyId: fixture.company.id, personId: frankie.id, position: 2 });
+  return frankie;
+}
+
+// protects: the Monitor list's rule (`SPEC.md` Company configuration): the person at the top is the Monitor every new Journey gets, and a Fallback below them neither blocks a declaration nor takes their place
+// fails_when: a Fallback becomes the Monitor, a Fallback removed in Settings stops the Company declaring, or moving someone to the top does not change who the next Journey's Monitor is
+// no_claim: does not prove an alert reaches the Monitor; tests/integration/undelivered.test.ts walks the ladder
+describe('a Company with a Fallback configured', () => {
+  it('declares with the person at the top as Monitor and the Fallback below left out of it', async () => {
+    await addFrankie();
 
     const result = await text('JOURNEY');
     expect(result).toEqual({ handled: true });
@@ -156,6 +202,26 @@ describe('a Company with a Fallback configured', () => {
     const row = await soleJourney();
     expect(row.state).toBe('declaring');
     expect(row.monitorId).toBe(fixture.monitor.id);
+  });
+
+  // Settings removes a Fallback by deleting its list row only; the person stays.
+  // That must not turn them into a second Monitor.
+  it('still declares after a Fallback is removed in Settings', async () => {
+    const frankie = await addFrankie();
+    await removeFromList(harness.db, fixture.company.id, 'monitor', frankie.id);
+
+    const result = await text('JOURNEY');
+    expect(result).toEqual({ handled: true });
+    expect((await soleJourney()).monitorId).toBe(fixture.monitor.id);
+  });
+
+  it('gives a new Journey the person moved to the top of the list', async () => {
+    const frankie = await addFrankie();
+    await reorderList(harness.db, fixture.company.id, 'monitor', [frankie.id, fixture.monitor.id]);
+
+    await text('JOURNEY');
+
+    expect((await soleJourney()).monitorId).toBe(frankie.id);
   });
 });
 
@@ -187,21 +253,110 @@ describe('a complete declaration', () => {
     expect(summary?.body).toContain('START');
   });
 
+  it('stores the weather, road, night, coverage and condition answers and the Risk Score', async () => {
+    await text('JOURNEY');
+    await text('Calgary');
+    await text('Red Deer');
+    await text('14:30');
+    await text('18:00');
+    await answerRiskQuestions(['3', '2', '1', '5', '3', 'UNSURE', 'UNSURE']);
+    await text('YES');
+
+    const row = await soleJourney();
+    expect(row.declaredWeather).toBe('ice');
+    expect(row.declaredRoad).toBe('snow');
+    expect(row.nightTravel).toBe('unsure');
+    expect(row.phoneCoverage).toBe('unsure');
+    // sleep 3 h = 2, tired = 1, calm = 0, ice = 3, snowy roads = 2, dark unsure = 1, coverage unsure = 1
+    expect(row.riskScore).toBe(10);
+
+    const [condition] = await harness.db.select().from(declaredCondition);
+    expect(condition?.minutesSlept).toBe(180);
+    expect(condition?.physicalCondition).toBe(2);
+    expect(condition?.mentalCondition).toBe(1);
+    // Set when the first answer arrived, a few clock-seconds before now.
+    const keptFor = (condition?.retainUntil.getTime() ?? 0) - harness.clock.now().getTime();
+    expect(keptFor).toBeLessThanOrEqual(365 * 86_400_000);
+    expect(keptFor).toBeGreaterThan(365 * 86_400_000 - 60_000);
+  });
+
+  it('keeps the words of an "other" weather or road answer and scores each as one point', async () => {
+    await text('JOURNEY');
+    await text('Calgary');
+    await text('Red Deer');
+    await text('14:30');
+    await text('18:00');
+    await answerRiskQuestions(['7', '1', '1', '7 smoke from fires', '6 gravel section', 'NO', 'YES']);
+    await text('YES');
+
+    const row = await soleJourney();
+    expect(row.declaredWeather).toBe('other');
+    expect(row.declaredWeatherNote).toBe('smoke from fires');
+    expect(row.declaredRoad).toBe('other');
+    expect(row.declaredRoadNote).toBe('gravel section');
+    expect(row.riskScore).toBe(2);
+  });
+
+  // protects: a declaration that was waiting on its last question when the road and night questions were added is asked only those two, then goes ready, instead of being scored with a hole in it or re-asked what it already answered
+  // fails_when: the Journey reaches ready with no road or night answer, scores early, or is asked phone coverage or hands-free again after the road question
+  // no_claim: the in-flight state is made by hand; no real old declaration is replayed
+  it('asks only the road and night questions of a declaration that was waiting on hands-free', async () => {
+    await text('JOURNEY');
+    await text('Calgary');
+    await text('Red Deer');
+    await text('14:30');
+    await text('18:00');
+    await answerRiskQuestions(['7', '1', '1', '1']);
+    // As if the Traveller had already answered phone coverage and was waiting on
+    // the hands-free question, in the days before road and night were questions.
+    await harness.db.update(journey).set({ phoneCoverage: 'yes', declarationStep: 'hands_free' });
+    await text('YES');
+
+    const held = await soleJourney();
+    expect(held.state).toBe('declaring');
+    expect(held.declarationStep).toBe('road_conditions');
+    expect(held.riskScore).toBeNull();
+    expect((await outbound()).at(-1)?.body).toBe(declarationQuestion('road_conditions'));
+
+    await text('1');
+    expect((await soleJourney()).declarationStep).toBe('night_travel');
+    await text('NO');
+
+    const ready = await soleJourney();
+    expect(ready.state).toBe('ready');
+    expect(ready.riskScore).toBe(0);
+    const bodies = (await outbound()).map((row) => row.body);
+    const afterRoad = bodies.slice(bodies.indexOf(declarationQuestion('road_conditions')) + 1);
+    expect(afterRoad).not.toContain(declarationQuestion('phone_coverage'));
+    expect(afterRoad).not.toContain(declarationQuestion('hands_free'));
+    expect(bodies.at(-1)).toContain('Reply START');
+  });
+
   it('queues one send per outbound row, and only after the row exists', async () => {
     await declareFully();
 
     const rows = await outbound();
-    expect(rows).toHaveLength(6);
-    expect(queued('message.send')).toHaveLength(6);
+    expect(rows).toHaveLength(13);
+    expect(queued('message.send')).toHaveLength(13);
     expect(harness.gateway.sent).toHaveLength(0);
+  });
+
+  // protects: a completed declaration queues exactly one source check, naming the Journey, so the outside sources are asked once for the record
+  // fails_when: no source check is queued, two are, or it names another Journey
+  // no_claim: does not run the job; tests/integration/source-check.test.ts does
+  it('queues one source check for the declared Journey', async () => {
+    await declareFully();
+
+    const jobs = harness.enqueued.filter((job) => job.queue === 'sources.check');
+    expect(jobs.map((job) => job.payload)).toEqual([{ journeyId: (await soleJourney()).id }]);
   });
 
   it('arms the idle timer while declaring and the not-started timer once ready', async () => {
     await declareFully();
 
-    // One per declaring inbound: the JOURNEY text and the four answers before
+    // One per declaring inbound: the JOURNEY text and the eleven answers before
     // the last. The hands-free answer leaves `declaring`, so it arms the other.
-    expect(queued('declaration.expire')).toHaveLength(5);
+    expect(queued('declaration.expire')).toHaveLength(12);
 
     const readyExpiry = harness.enqueued.filter((job) => job.queue === 'ready.expire');
     expect(readyExpiry).toHaveLength(1);
@@ -220,6 +375,7 @@ describe('the hands-free question', () => {
     await text('Red Deer');
     await text('14:30');
     await text('18:00');
+    await answerRiskQuestions();
 
     const result = await text('NO');
 

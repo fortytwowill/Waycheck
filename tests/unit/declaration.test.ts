@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DECLARATION_STEPS, answerStep } from '@/server/domain/declaration';
+import { DECLARATION_STEPS, answerStep, firstUnansweredStep } from '@/server/domain/declaration';
 import type { DeclaredSoFar } from '@/server/domain/declaration';
 
 /**
@@ -23,12 +23,19 @@ function ctx(declared: DeclaredSoFar = {}) {
 }
 
 describe('question order', () => {
-  it('matches docs/BACKEND.md and holds only the five slice steps', () => {
+  it('matches docs/BACKEND.md and holds the twelve steps', () => {
     expect(DECLARATION_STEPS).toEqual([
       'start_point',
       'destination',
       'departure',
       'arrival',
+      'hours_slept',
+      'physical_condition',
+      'mental_condition',
+      'weather',
+      'road_conditions',
+      'night_travel',
+      'phone_coverage',
       'hands_free',
     ]);
   });
@@ -100,11 +107,11 @@ describe('arrival', () => {
     departure: new Date('2026-07-15T20:30:00.000Z'),
   };
 
-  it('accepts a later time and moves to the last question', () => {
+  it('accepts a later time and moves to the sleep question', () => {
     const outcome = answerStep('arrival', '18:00', ctx(declared));
     if (outcome.kind !== 'accepted') throw new Error('expected accepted');
     expect(outcome.declared.arrival?.toISOString()).toBe('2026-07-16T00:00:00.000Z');
-    expect(outcome.nextStep).toBe('hands_free');
+    expect(outcome.nextStep).toBe('hours_slept');
   });
 
   it('refuses an arrival before the declared departure', () => {
@@ -177,5 +184,103 @@ describe('invalid answers carry a hint', () => {
     if (outcome.kind !== 'invalid') throw new Error('expected invalid');
     expect(outcome.hint.length).toBeGreaterThan(0);
     expect(outcome.hint).toContain('What time are you leaving today?');
+  });
+});
+
+describe('the Risk Score questions', () => {
+  function accepted(step: Parameters<typeof answerStep>[0], answer: string) {
+    const outcome = answerStep(step, answer, ctx());
+    if (outcome.kind !== 'accepted') throw new Error(`expected "${answer}" accepted`);
+    return outcome.declared;
+  }
+
+  it.each([
+    ['7.5', 450],
+    ['6h', 360],
+    ['4,5', 270],
+    ['0', 0],
+  ])('reads %s hours slept as %i minutes', (answer, minutes) => {
+    expect(accepted('hours_slept', answer).minutesSlept).toBe(minutes);
+  });
+
+  it.each(['25', 'abc', ''])('refuses "%s" hours slept', (answer) => {
+    expect(answerStep('hours_slept', answer, ctx()).kind).toBe('invalid');
+  });
+
+  it('accepts 1 to 3 for both conditions and refuses 4', () => {
+    expect(accepted('physical_condition', '2').physicalCondition).toBe(2);
+    expect(accepted('mental_condition', '3').mentalCondition).toBe(3);
+    expect(answerStep('physical_condition', '4', ctx()).kind).toBe('invalid');
+    expect(answerStep('mental_condition', '0', ctx()).kind).toBe('invalid');
+  });
+
+  it('maps weather replies 1 to 7 and refuses 8', () => {
+    const ice = accepted('weather', '5');
+    expect(ice.declaredWeather).toBe('ice');
+    expect(ice.declaredWeatherNote).toBeUndefined();
+    expect(accepted('weather', '1').declaredWeather).toBe('clear');
+    expect(answerStep('weather', '8', ctx()).kind).toBe('invalid');
+  });
+
+  it('takes words after weather reply 7 as the note, and refuses 7 alone', () => {
+    const other = accepted('weather', '7 smoke from fires');
+    expect(other.declaredWeather).toBe('other');
+    expect(other.declaredWeatherNote).toBe('smoke from fires');
+    expect(answerStep('weather', '7', ctx()).kind).toBe('invalid');
+    expect(answerStep('weather', '7 x', ctx()).kind).toBe('invalid');
+  });
+
+  it('cuts a long note rather than refusing it', () => {
+    expect(accepted('weather', `7 ${'a'.repeat(300)}`).declaredWeatherNote).toHaveLength(120);
+  });
+
+  it('maps road replies 1 to 6, takes words after 6, and refuses 7', () => {
+    expect(accepted('road_conditions', '3').declaredRoad).toBe('snow');
+    const other = accepted('road_conditions', '6 gravel');
+    expect(other.declaredRoad).toBe('other');
+    expect(other.declaredRoadNote).toBe('gravel');
+    expect(answerStep('road_conditions', '6', ctx()).kind).toBe('invalid');
+    expect(answerStep('road_conditions', '7', ctx()).kind).toBe('invalid');
+  });
+
+  it('reads driving in the dark as yes, no or unsure and refuses anything else', () => {
+    expect(accepted('night_travel', 'not sure').nightTravel).toBe('unsure');
+    expect(accepted('night_travel', 'no').nightTravel).toBe('no');
+    expect(answerStep('night_travel', 'perhaps', ctx()).kind).toBe('invalid');
+  });
+
+  it('names the first step still unanswered, whichever it is', () => {
+    const answered: DeclaredSoFar = {
+      startPoint: 'Calgary',
+      destination: 'Red Deer',
+      departure: NOW,
+      arrival: NOW,
+      minutesSlept: 420,
+      physicalCondition: 1,
+      mentalCondition: 1,
+      declaredWeather: 'clear',
+      declaredRoad: 'dry',
+      nightTravel: 'no',
+      phoneCoverage: 'yes',
+      handsFree: true,
+    };
+    expect(firstUnansweredStep(answered)).toBeNull();
+    expect(firstUnansweredStep({ ...answered, declaredRoad: undefined })).toBe('road_conditions');
+    expect(firstUnansweredStep({ ...answered, nightTravel: undefined, handsFree: undefined })).toBe(
+      'night_travel',
+    );
+    expect(firstUnansweredStep({})).toBe('start_point');
+    // Zero hours slept is an answer, not a missing one.
+    expect(firstUnansweredStep({ ...answered, minutesSlept: 0 })).toBeNull();
+  });
+
+  it('reads coverage as yes, no or unsure and refuses anything else', () => {
+    expect(accepted('phone_coverage', 'not sure').phoneCoverage).toBe('unsure');
+    expect(accepted('phone_coverage', "don't know").phoneCoverage).toBe('unsure');
+    // iPhones type a curly apostrophe
+    expect(accepted('phone_coverage', 'Don\u2019t know').phoneCoverage).toBe('unsure');
+    expect(accepted('phone_coverage', 'n').phoneCoverage).toBe('no');
+    expect(accepted('phone_coverage', 'YES').phoneCoverage).toBe('yes');
+    expect(answerStep('phone_coverage', 'perhaps', ctx()).kind).toBe('invalid');
   });
 });
