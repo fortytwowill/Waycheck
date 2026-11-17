@@ -1,7 +1,8 @@
-import { and, eq, lte, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
 
 import type { Executor } from '../client';
 import type { DeliveryStatus } from '../../domain/delivery';
+import { assertMessageTransition, messageStatusesInto } from '../../domain/transitions';
 import {
   company,
   messageLog,
@@ -22,7 +23,10 @@ import {
 
 export interface OutboundInput {
   readonly companyId: string;
-  readonly personId: string;
+  /** Null only for a text to someone not enrolled yet; then `toPhone` names the recipient. */
+  readonly personId: string | null;
+  /** E.164 recipient when `personId` is null (an enrolment invitation). */
+  readonly toPhone?: string | undefined;
   readonly journeyId?: string | undefined;
   /** One of the purposes listed in docs/BACKEND.md. */
   readonly purpose: string;
@@ -48,6 +52,7 @@ export async function insertOutbound(
     .values({
       companyId: input.companyId,
       personId: input.personId,
+      toPhone: input.toPhone ?? null,
       journeyId: input.journeyId ?? null,
       direction: 'outbound',
       channel: input.channel ?? 'sms',
@@ -123,6 +128,19 @@ export const WATCHDOG_PURPOSES: readonly string[] = [
 ];
 
 /**
+ * The Watchdog's purposes as a parameterised SQL list, for `purpose not in (…)`.
+ *
+ * Built with `sql.join` of individual placeholders rather than bound as one
+ * array: the driver sends a JS array as a record, which Postgres refuses with
+ * "op ANY/ALL (array) requires array on right side". Every value is still a
+ * parameter, never interpolated text.
+ */
+export const WATCHDOG_PURPOSES_SQL = sql.join(
+  WATCHDOG_PURPOSES.map((purpose) => sql`${purpose}`),
+  sql`, `,
+);
+
+/**
  * Reserves a row for a send the Watchdog makes itself, and returns it. Returns
  * `undefined` when the dedupe key is taken, which is how one Degraded Mode text
  * per Journey per outage is guaranteed however many cycles run.
@@ -174,7 +192,7 @@ export async function claimForSending(
       attempts: sql`${messageLog.attempts} + 1`,
       updatedAt: now,
     })
-    .where(and(eq(messageLog.id, messageId), eq(messageLog.status, 'pending')))
+    .where(and(eq(messageLog.id, messageId), inArray(messageLog.status, messageStatusesInto('sending'))))
     .returning();
 
   return row;
@@ -209,7 +227,7 @@ export async function markUnconfirmed(
   const [row] = await exec
     .update(messageLog)
     .set({ status: 'undelivered', error, updatedAt: now })
-    .where(and(eq(messageLog.id, messageId), eq(messageLog.status, 'sent')))
+    .where(and(eq(messageLog.id, messageId), inArray(messageLog.status, messageStatusesInto('undelivered'))))
     .returning();
 
   return row;
@@ -223,63 +241,100 @@ export async function findSendTarget(
   const [row] = await exec
     .select({
       fromPhone: company.smsNumber,
-      toPhone: person.phone,
+      toPhone: sql<string | null>`coalesce(${person.phone}, ${messageLog.toPhone})`,
       body: messageLog.body,
     })
     .from(messageLog)
     .innerJoin(company, eq(company.id, messageLog.companyId))
-    .innerJoin(person, eq(person.id, messageLog.personId))
+    .leftJoin(person, eq(person.id, messageLog.personId))
     .where(eq(messageLog.id, messageId));
 
-  return row;
+  if (!row || row.toPhone === null) return undefined;
+  return { fromPhone: row.fromPhone, toPhone: row.toPhone, body: row.body };
 }
 
-/** Records a delivered send. Clears any error left by an earlier attempt. */
+/** The claim a worker holds on a row: its id and the `attempts` value its claim produced. */
+export type SendClaim = Pick<MessageLog, 'id' | 'attempts'>;
+
+/**
+ * Matches the row only while this claim still holds it. The sweep can hand a
+ * slow worker's claim to another worker, and that bumps `attempts`, so a stale
+ * worker's release or give-up matches nothing instead of undoing the newer send.
+ */
+function heldBy(claim: SendClaim) {
+  return and(
+    eq(messageLog.id, claim.id),
+    eq(messageLog.status, 'sending'),
+    eq(messageLog.attempts, claim.attempts),
+  );
+}
+
+/**
+ * Records a send the gateway accepted. Clears any error left by an earlier
+ * attempt. Applies from `pending` as well as `sending`, because a call that
+ * outlived its claim still went out and must not be sent again; never applies to
+ * a row another worker already recorded or a receipt already settled. Returns
+ * whether the row was updated.
+ */
 export async function markSent(
   exec: Executor,
   messageId: string,
   providerSid: string,
   now: Date,
-): Promise<void> {
-  await exec
+): Promise<boolean> {
+  assertMessageTransition('pending', 'sent');
+  assertMessageTransition('sending', 'sent');
+  const rows = await exec
     .update(messageLog)
     .set({ status: 'sent', providerSid, error: null, updatedAt: now })
-    .where(eq(messageLog.id, messageId));
+    .where(and(eq(messageLog.id, messageId), inArray(messageLog.status, messageStatusesInto('sent'))))
+    .returning({ id: messageLog.id });
+  return rows.length > 0;
 }
 
-/** Returns a claimed row to the queue so the retry can take it. */
+/** Returns a claimed row to the queue so the retry can take it. False when the claim was lost. */
 export async function releaseForRetry(
   exec: Executor,
-  messageId: string,
+  claim: SendClaim,
   error: string,
   now: Date,
-): Promise<void> {
-  await exec
+): Promise<boolean> {
+  assertMessageTransition('sending', 'pending');
+  const rows = await exec
     .update(messageLog)
     .set({ status: 'pending', error, updatedAt: now })
-    .where(eq(messageLog.id, messageId));
+    .where(heldBy(claim))
+    .returning({ id: messageLog.id });
+  return rows.length > 0;
 }
 
-/** Terminal. Invariant 1: the row and an error log are the visible record. */
+/**
+ * Terminal. Invariant 1: the row and an error log are the visible record. False
+ * when the claim was lost, because then the row is another worker's to record.
+ */
 export async function markFailed(
   exec: Executor,
-  messageId: string,
+  claim: SendClaim,
   error: string,
   now: Date,
-): Promise<void> {
-  await exec
+): Promise<boolean> {
+  assertMessageTransition('sending', 'failed');
+  const rows = await exec
     .update(messageLog)
     .set({ status: 'failed', error, updatedAt: now })
-    .where(eq(messageLog.id, messageId));
+    .where(heldBy(claim))
+    .returning({ id: messageLog.id });
+  return rows.length > 0;
 }
 
 /**
  * Applies a delivery receipt to the row Twilio is reporting on.
  *
- * Returns `undefined` when no row carries that provider SID, or when the row has
- * already reached a terminal status. Twilio can deliver receipts out of order,
- * so a late `sent` must not erase a `delivered` that already arrived, and a
- * replayed receipt must not reopen a `failed` row.
+ * Returns `undefined` when no row carries that provider SID, or when the row
+ * cannot move to `status` under `MESSAGE_EDGES`. Twilio can deliver receipts out
+ * of order, so a late `sent` must not erase a `delivered` that already arrived,
+ * and a replayed receipt must not reopen a `failed` row: those states have no
+ * edge out.
  */
 export async function recordDeliveryReceipt(
   exec: Executor,
@@ -294,7 +349,7 @@ export async function recordDeliveryReceipt(
     .where(
       and(
         eq(messageLog.providerSid, providerSid),
-        notInArray(messageLog.status, ['delivered', 'undelivered', 'failed']),
+        inArray(messageLog.status, messageStatusesInto(status)),
       ),
     )
     .returning();
@@ -339,11 +394,28 @@ export async function recoverStrandedClaims(
     .set({ status: 'pending', updatedAt: now })
     .where(
       and(
-        eq(messageLog.status, 'sending'),
+        inArray(messageLog.status, messageStatusesInto('pending')),
         lte(messageLog.updatedAt, cutoff),
         // The Watchdog owns its own rows and does not want them retried later.
         notInArray(messageLog.purpose, [...WATCHDOG_PURPOSES]),
       ),
     )
     .returning();
+}
+
+/**
+ * Ties an inbound text to the Journey it was about. The row is written before
+ * the sender's Journey is known, so the flow links it once it has found one;
+ * a row already linked is left alone.
+ */
+export async function linkInboundToJourney(
+  exec: Executor,
+  messageId: string,
+  journeyId: string,
+  now: Date,
+): Promise<void> {
+  await exec
+    .update(messageLog)
+    .set({ journeyId, updatedAt: now })
+    .where(and(eq(messageLog.id, messageId), isNull(messageLog.journeyId)));
 }

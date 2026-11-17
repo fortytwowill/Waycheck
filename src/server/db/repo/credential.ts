@@ -38,3 +38,29 @@ export async function upsertCredential(
       set: { ...values, updatedAt: now },
     });
 }
+
+export interface CredentialFields {
+  readonly googleMapsKeyEncrypted?: string;
+  readonly roadAlbertaKeyEncrypted?: string;
+  readonly roadSaskatchewanKeyEncrypted?: string;
+  readonly roadManitobaKeyEncrypted?: string;
+  readonly roadBcEnabled?: boolean;
+  readonly resendApiKeyEncrypted?: string;
+  readonly resendFrom?: string;
+}
+
+/** Insert-or-update of only the fields given, leaving every other column as it was. */
+export async function upsertCredentialFields(
+  exec: Executor,
+  companyId: string,
+  fields: CredentialFields & { readonly updatedBy: string },
+  now: Date,
+): Promise<void> {
+  await exec
+    .insert(companyCredential)
+    .values({ companyId, ...fields, updatedAt: now })
+    .onConflictDoUpdate({
+      target: companyCredential.companyId,
+      set: { ...fields, updatedAt: now },
+    });
+}
