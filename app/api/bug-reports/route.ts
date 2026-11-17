@@ -1,18 +1,16 @@
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { systemClock } from '@/server/clock';
 import {
   BUG_REPORT_RATE_LIMIT_MAX,
   BUG_REPORT_RATE_WINDOW_MIN,
   BUG_REPORT_SCREENSHOT_MAX_BYTES,
-  getConfig,
 } from '@/server/config';
-import { getDb } from '@/server/db/client';
+import type { Database } from '@/server/db/client';
 import { countRecentByIp, createBugReport } from '@/server/db/repo/bug-report';
-import { authSession } from '@/server/db/schema';
+import { findSession, sessionTokenFromCookieHeader } from '@/server/console/access';
 import { createMailer } from '@/server/mail/create-mailer';
-import { createLogger } from '@/server/log';
+import { webContext } from '@/server/web-context';
+import { noStoreJson } from '@/server/web-response';
 
 /**
  * The Bug Report endpoint (`SPEC.md` UI): a description, an optional
@@ -37,63 +35,29 @@ const BugReportBody = z.object({
 
 /** The reporter, when a live session rides along with the report. */
 async function sessionUserId(
-  db: ReturnType<typeof getDb>['db'],
+  db: Database,
   token: string | undefined,
   now: Date,
 ): Promise<string | null> {
-  if (!token) return null;
-  try {
-    const rows = await db
-      .select({ userId: authSession.userId, expiresAt: authSession.expiresAt })
-      .from(authSession)
-      .where(eq(authSession.token, token))
-      .limit(1);
-    const session = rows[0];
-    if (!session) return null;
-    if (session.expiresAt.getTime() <= now.getTime()) return null;
-    return session.userId;
-  } catch {
-    return null;
-  }
+  const session = token ? await findSession(db, token) : undefined;
+  return session && session.expiresAt.getTime() > now.getTime() ? session.userId : null;
 }
 
 function clientIp(request: Request): string {
+  const cf = request.headers.get('cf-connecting-ip');
+  if (cf) return cf.trim();
   const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]?.trim() ?? 'unknown';
-  return request.headers.get('x-real-ip') ?? 'unknown';
-}
-
-function sessionTokenFromCookie(request: Request): string | undefined {
-  const header = request.headers.get('cookie');
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const [name, ...rest] = part.trim().split('=');
-    if (name === 'better-auth.session_token') {
-      try {
-        return decodeURIComponent(rest.join('=')).split('.')[0];
-      } catch {
-        return undefined;
-      }
-    }
+  if (forwarded) {
+    const parts = forwarded.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+    return parts[parts.length - 1] ?? 'unknown';
   }
-  return undefined;
+  return request.headers.get('x-real-ip')?.trim() ?? 'unknown';
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const config = getConfig();
-  const log = createLogger(
-    { level: config.logLevel, now: () => systemClock.now() },
-    { process: 'bug-report' },
-  );
-  log.warn('DEBUG smtp config', { smtpHost: config.smtpHost, smtpPort: config.smtpPort });
-  const { db } = getDb(config.databaseUrl);
-  const now = systemClock.now();
+  const { config, db, clock, log } = webContext();
+  const now = clock.now();
   const ip = clientIp(request);
-  log.warn('DEBUG ip', {
-    ip,
-    forwarded: request.headers.get('x-forwarded-for'),
-    allCookieless: JSON.stringify([...request.headers.entries()].filter(([k]) => k.startsWith('x-'))),
-  });
 
   let body: z.infer<typeof BugReportBody>;
   try {
@@ -118,20 +82,19 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const recentCount = await countRecentByIp(db, ip, now, BUG_REPORT_RATE_WINDOW_MIN);
-  log.warn('DEBUG rate check', { ip, recentCount });
   if (recentCount >= BUG_REPORT_RATE_LIMIT_MAX) {
     return Response.json(
-      {
-        error: `at most ${String(BUG_REPORT_RATE_LIMIT_MAX)} reports per ${String(BUG_REPORT_RATE_WINDOW_MIN)} minutes`,
-        debugIp: ip,
-        debugCount: recentCount,
-      },
+      { error: `at most ${String(BUG_REPORT_RATE_LIMIT_MAX)} reports per ${String(BUG_REPORT_RATE_WINDOW_MIN)} minutes` },
       { status: 429 },
     );
   }
 
   const userAgent = request.headers.get('user-agent');
-  const reporterUserId = await sessionUserId(db, sessionTokenFromCookie(request), now);
+  const reporterUserId = await sessionUserId(
+    db,
+    sessionTokenFromCookieHeader(request.headers.get('cookie')),
+    now,
+  );
 
   const report = await createBugReport(
     db,
@@ -171,8 +134,5 @@ export async function POST(request: Request): Promise<Response> {
     });
   }
 
-  return Response.json(
-    { id: report.id },
-    { status: 201, headers: { 'Cache-Control': 'no-store' } },
-  );
+  return noStoreJson({ id: report.id }, 201);
 }

@@ -1,0 +1,170 @@
+/*
+ * Control sizes the Console must meet: Monitors use phones.
+ * Mouse: nothing smaller than 24px (WCAG 2.5.8). Touch: 44px (WCAG 2.5.5),
+ * including the compact buttons, the theme toggle and text inputs, which
+ * Mantine sizes at 22-36px, and menu entries, the segmented control, switch
+ * rows and checkbox labels, which it sizes at 20-40px.
+ */
+.mantine-Button-root {
+  min-height: 24px;
+  min-width: 24px;
+}
+
+@media (pointer: coarse) {
+  .mantine-Button-root,
+  .mantine-ActionIcon-root,
+  .mantine-CloseButton-root,
+  .mantine-Input-input,
+  .bug-report-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .bug-report-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mantine-Menu-item,
+  .mantine-Switch-body,
+  .mantine-SegmentedControl-root .mantine-SegmentedControl-label {
+    min-height: 44px;
+  }
+
+  /* Mantine draws the label as a block, so the taller label needs its text centred. */
+  .mantine-SegmentedControl-root .mantine-SegmentedControl-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* A checkbox is tapped on its label, so the label is the 44px target and the box sits level with it. */
+  .mantine-Checkbox-body {
+    align-items: center;
+  }
+
+  .mantine-Checkbox-body .mantine-Checkbox-label {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  /* iOS Safari zooms the page in when the text of a focused field is under
+     16px, and does not zoom back out. Mantine's fields are 14px. */
+  input.mantine-Input-input,
+  textarea.mantine-Input-input,
+  select.mantine-Input-input,
+  input.mantine-PasswordInput-innerInput {
+    font-size: 16px;
+  }
+}
+
+/* The logo (src/components/waycheck-logo.tsx). Static: no autoplaying motion. */
+.waycheck-logo {
+  display: block;
+  flex: none;
+}
+
+/*
+ * The full-screen loading state (src/components/loading-screen.tsx). Fixed to
+ * the viewport rather than placed in the page flow: the root layout puts the
+ * Bug Report footer after every page, so a 100dvh block above it would make
+ * the page scroll.
+ */
+.waycheck-loading-screen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-md);
+  background-color: var(--mantine-color-body);
+}
+
+/* The loading screen covers the Bug Report footer, so the footer's link is
+   hidden for that time too: Tab must not land on a link nobody can see
+   (WCAG 2.4.11). It returns as soon as the loading screen is gone. */
+body:has(.waycheck-loading-screen) .bug-report-link {
+  visibility: hidden;
+}
+
+/*
+ * Lists on a phone. A table with 3 to 10 columns cannot fit a 320-430px
+ * screen, and scrolling it sideways hides most of every row. Below Mantine's
+ * `sm` breakpoint a table inside `.waycheck-rows` (set on Table.ScrollContainer)
+ * is drawn as one block per row instead: the header row is hidden and each
+ * cell shows its column's name, taken from the `data-label` set on the cell in
+ * the JSX. A first cell without `data-label` is the block's heading; any other
+ * cell without one holds buttons that name themselves.
+ *
+ * A labelled cell must have exactly one child (one run of text or one
+ * element): it is a two-column grid, label then value, and a second child
+ * would start a new line under the label.
+ *
+ * 47.99375em is the width Mantine's own `hiddenFrom="sm"` uses. This project
+ * has no postcss-preset-mantine, so the breakpoint cannot be a variable.
+ */
+@media (max-width: 47.99375em) {
+  .waycheck-rows .mantine-TableScrollContainer-scrollContainerInner {
+    min-width: 0;
+  }
+
+  .waycheck-rows .mantine-Table-thead {
+    display: none;
+  }
+
+  .waycheck-rows .mantine-Table-table,
+  .waycheck-rows .mantine-Table-tbody,
+  .waycheck-rows .mantine-Table-tr,
+  .waycheck-rows .mantine-Table-td {
+    display: block;
+  }
+
+  .waycheck-rows .mantine-Table-tr {
+    padding: var(--mantine-spacing-sm) 0;
+    border-bottom: 1px solid var(--table-border-color);
+  }
+
+  .waycheck-rows .mantine-Table-tr:first-child {
+    padding-top: 0;
+  }
+
+  .waycheck-rows .mantine-Table-tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .waycheck-rows .mantine-Table-td {
+    padding: 2px 0;
+    overflow-wrap: break-word;
+  }
+
+  /* Cells keep badges and buttons on one line for the table. Here they may wrap. */
+  .waycheck-rows .mantine-Table-td .mantine-Group-root {
+    flex-wrap: wrap;
+  }
+
+  .waycheck-rows .mantine-Table-td[data-label] {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    column-gap: var(--mantine-spacing-sm);
+    align-items: center;
+  }
+
+  .waycheck-rows .mantine-Table-td[data-label]::before {
+    content: attr(data-label);
+    font-size: var(--mantine-font-size-xs);
+    color: var(--mantine-color-dimmed);
+  }
+
+  .waycheck-rows .mantine-Table-td:first-child:not([data-label]),
+  .waycheck-rows .mantine-Table-td:first-child:not([data-label]) .mantine-Text-root {
+    font-weight: 600;
+  }
+}

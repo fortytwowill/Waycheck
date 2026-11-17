@@ -1,12 +1,9 @@
 import { z } from 'zod';
 
-import { systemClock } from '@/server/clock';
-import { getConfig } from '@/server/config';
-import { getDb } from '@/server/db/client';
 import { recordDeliveryReceipt } from '@/server/db/repo/message-log';
 import { mapCallStatus, mapProviderStatus, type DeliveryStatus } from '@/server/domain/delivery';
-import { isValidTwilioSignature } from '@/server/gateway/twilio-signature';
-import { createLogger } from '@/server/log';
+import { verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
+import { webContext } from '@/server/web-context';
 
 /**
  * Twilio's delivery receipts. `SPEC.md` Reliability 1: an alert counts as
@@ -73,40 +70,12 @@ function readReceipt(params: Readonly<Record<string, string>>): Receipt | undefi
   };
 }
 
-function formToRecord(form: FormData): Record<string, string> {
-  const params: Record<string, string> = {};
-  for (const [key, value] of form.entries()) {
-    if (typeof value === 'string') {
-      params[key] = value;
-    }
-  }
-  return params;
-}
-
 export async function POST(request: Request): Promise<Response> {
-  const config = getConfig();
-
-  if (config.smsProvider !== 'twilio' || !config.twilioAuthToken) {
-    return new Response(null, { status: 404 });
-  }
-
-  const log = createLogger(
-    { level: config.logLevel, now: () => systemClock.now() },
-    { process: 'web' },
-  );
-  const params = formToRecord(await request.formData());
-
-  const valid = isValidTwilioSignature({
-    authToken: config.twilioAuthToken,
-    signature: request.headers.get('x-twilio-signature'),
-    url: new URL('/api/sms/status', config.publicBaseUrl ?? request.url).toString(),
-    params,
-  });
-
-  if (!valid) {
-    log.warn('delivery receipt rejected: the Twilio signature did not verify');
-    return new Response(null, { status: 403 });
-  }
+  const context = webContext();
+  const { log } = context;
+  const verified = await verifyTwilioWebhook(request, context, '/api/sms/status', 'delivery receipt');
+  if (verified instanceof Response) return verified;
+  const { params } = verified;
 
   const receipt = readReceipt(params);
 
@@ -131,13 +100,12 @@ export async function POST(request: Request): Promise<Response> {
     return new Response(null, { status: 204 });
   }
 
-  const { db } = getDb(config.databaseUrl);
   const row = await recordDeliveryReceipt(
-    db,
+    context.db,
     receipt.providerSid,
     status,
     receipt.errorCode ? `Twilio error ${receipt.errorCode}` : null,
-    systemClock.now(),
+    context.clock.now(),
   );
 
   if (!row) {

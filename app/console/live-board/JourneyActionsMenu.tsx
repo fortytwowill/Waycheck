@@ -1,0 +1,42 @@
+import { ActionIcon, Menu } from '@mantine/core';
+import { IconCircleCheck, IconClockPlus, IconDotsVertical, IconTimeline } from '@tabler/icons-react';
+
+/**
+ * The per-row actions on the Live Board. The Timeline is for everyone who can
+ * read the board; Add time and Close Journey only for those who may act.
+ */
+
+interface Props {
+  readonly travellerName: string;
+  readonly canAct: boolean;
+  readonly onTimeline: () => void;
+  readonly onExtend: () => void;
+  readonly onClose: () => void;
+}
+
+export function JourneyActionsMenu({ travellerName, canAct, onTimeline, onExtend, onClose }: Props) {
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <ActionIcon variant="subtle" size="sm" aria-label={`Journey actions for ${travellerName}`}>
+          <IconDotsVertical size={16} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item leftSection={<IconTimeline size={14} />} onClick={onTimeline}>
+          Timeline
+        </Menu.Item>
+        {canAct && (
+          <>
+            <Menu.Item leftSection={<IconClockPlus size={14} />} onClick={onExtend}>
+              Add time
+            </Menu.Item>
+            <Menu.Item color="red" leftSection={<IconCircleCheck size={14} />} onClick={onClose}>
+              Close Journey
+            </Menu.Item>
+          </>
+        )}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}

@@ -7,7 +7,6 @@ import {
   Card,
   Container,
   Group,
-  Image,
   Stack,
   Text,
   TextInput,
@@ -15,6 +14,7 @@ import {
 } from '@mantine/core';
 import { createAuthClient } from 'better-auth/react';
 import { magicLinkClient } from 'better-auth/client/plugins';
+import NextImage from 'next/image';
 import { useState, type FormEvent } from 'react';
 
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -52,10 +52,10 @@ export default function SignInPage() {
           <ThemeToggle />
         </Group>
 
-        <Card withBorder p="xl" radius="md">
+        <Card withBorder p={{ base: 'md', sm: 'xl' }} radius="md">
           <Stack align="center" gap="xs" mb="md">
-            <Image src="/icon.png" alt="Waycheck" width={64} height={64} fit="contain" />
-            <Title order={2} ta="center">
+            <NextImage src="/icon.webp" alt="Waycheck" width={64} height={64} loading="eager" />
+            <Title order={1} size="h2" ta="center">
               Sign in to Waycheck
             </Title>
           </Stack>
