@@ -104,6 +104,7 @@ function settingsRequest(
   return new Request('http://localhost/api/console/settings', {
     method,
     headers: {
+      origin: 'http://localhost',
       cookie: `better-auth.session_token=${token}`,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
@@ -192,6 +193,7 @@ describe('the settings API', () => {
       new Request('http://localhost/api/console/settings', {
         method: 'PUT',
         headers: {
+          origin: 'http://localhost',
           cookie: 'better-auth.session_token=session-monitor',
           'content-type': 'application/json',
         },
@@ -299,6 +301,7 @@ function fallbackRequest(
   return new Request(`http://localhost/api/console/contacts${query}`, {
     method,
     headers: {
+      origin: 'http://localhost',
       cookie: `better-auth.session_token=${token}`,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
@@ -317,7 +320,11 @@ describe('outside services', () => {
   function sourcesRequest(body: unknown, token = adminToken): Request {
     return new Request('http://localhost/api/console/settings/sources', {
       method: 'PUT',
-      headers: { cookie: `better-auth.session_token=${token}`, 'content-type': 'application/json' },
+      headers: {
+        origin: 'http://localhost',
+        cookie: `better-auth.session_token=${token}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
   }
@@ -325,7 +332,11 @@ describe('outside services', () => {
   function testRequest(body: unknown, token = adminToken): Request {
     return new Request('http://localhost/api/console/settings/test', {
       method: 'POST',
-      headers: { cookie: `better-auth.session_token=${token}`, 'content-type': 'application/json' },
+      headers: {
+        origin: 'http://localhost',
+        cookie: `better-auth.session_token=${token}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
   }
@@ -440,7 +451,11 @@ describe('Company email (Resend)', () => {
   function emailRequest(body: unknown): Request {
     return new Request('http://localhost/api/console/settings/email', {
       method: 'PUT',
-      headers: { cookie: `better-auth.session_token=${adminToken}`, 'content-type': 'application/json' },
+      headers: {
+        origin: 'http://localhost',
+        cookie: `better-auth.session_token=${adminToken}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
   }
@@ -498,7 +513,11 @@ describe('Watchdog interval', () => {
   function watchdogRequest(body: unknown): Request {
     return new Request('http://localhost/api/console/settings/watchdog', {
       method: 'PUT',
-      headers: { cookie: `better-auth.session_token=${adminToken}`, 'content-type': 'application/json' },
+      headers: {
+        origin: 'http://localhost',
+        cookie: `better-auth.session_token=${adminToken}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
   }

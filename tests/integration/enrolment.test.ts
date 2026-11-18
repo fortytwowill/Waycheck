@@ -434,6 +434,7 @@ describe('the routes', () => {
       new Request('http://localhost/api/console/travellers', {
         method: 'POST',
         headers: {
+          origin: 'http://localhost',
           'content-type': 'application/json',
           ...(token ? { cookie: `better-auth.session_token=${token}` } : {}),
         },
@@ -553,7 +554,7 @@ describe('inviting a Monitor or an Approver', () => {
     removeContact(
       new Request(`http://localhost/api/console/contacts?ladder=${ladder}&personId=${personId}`, {
         method: 'DELETE',
-        headers: { cookie: 'better-auth.session_token=admin-token' },
+        headers: { origin: 'http://localhost', cookie: 'better-auth.session_token=admin-token' },
       }),
     );
 

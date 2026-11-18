@@ -313,7 +313,10 @@ describe('the Live Board refresh (POST)', () => {
   function refreshRequest(sessionToken?: string): Request {
     return new Request('http://localhost/api/console/live-board', {
       method: 'POST',
-      headers: sessionToken ? { cookie: `better-auth.session_token=${sessionToken}` } : {},
+      headers: {
+        origin: 'http://localhost',
+        ...(sessionToken ? { cookie: `better-auth.session_token=${sessionToken}` } : {}),
+      },
     });
   }
 
@@ -340,5 +343,28 @@ describe('the Live Board refresh (POST)', () => {
     const body = BoardResponse.extend({ watchdogAnswered: z.boolean() }).parse(await response.json());
     expect(body.watchdogAnswered).toBe(true);
     expect(body.rows).toHaveLength(1);
+  });
+
+  // protects: a signed-in Monitor's cookie cannot be used by a page on a sibling
+  //           origin to trigger the refresh, which asks the Watchdog to check
+  // fails_when: a valid session on a POST from another origin, or from none, is served
+  // no_claim: does not model the browser sending the cookie; it supplies the cookie itself
+  it.each([
+    ['a sibling origin', { origin: 'http://localhost:8000' }],
+    ['a null origin', { origin: 'null' }],
+    ['no origin at all', {}],
+  ])('refuses a signed-in Monitor\'s POST from %s, before reading the session', async (_name, extra) => {
+    await enrol({ email: 'morgan@example.com', role: 'monitor', session: { token: 'token-monitor' } });
+    await seedUnderway();
+
+    const response = await boardRefresh(
+      new Request('http://localhost/api/console/live-board', {
+        method: 'POST',
+        headers: { cookie: 'better-auth.session_token=token-monitor', ...extra },
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ reason: 'cross_origin' });
   });
 });
