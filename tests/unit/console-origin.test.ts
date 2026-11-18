@@ -40,6 +40,10 @@ describe('originAllowed', () => {
     ['a null origin', 'null'],
     ['a malformed origin', 'not a url'],
     ['an empty origin', ''],
+    ['an origin with userinfo that parses to the Console', 'http://admin@console.test:3000'],
+    ['an origin with a path', 'http://console.test:3000/console'],
+    ['two origins joined as a duplicate header', 'http://console.test:3000, http://evil.test'],
+    ['the Console as a suffix of another host', 'http://evilconsole.test:3000'],
   ])('refuses a POST from %s', (_name, origin) => {
     expect(originAllowed(req('POST', { origin }), undefined)).toBe(false);
   });
@@ -86,7 +90,15 @@ describe('readJson', () => {
   //           the browser's preflight; only application/json is read
   // fails_when: a text/plain or untyped body is parsed as JSON
   // no_claim: says nothing about the body's shape, which the schema checks
-  it.each(['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data', undefined])(
+  it.each([
+    'text/plain',
+    'application/x-www-form-urlencoded',
+    'multipart/form-data',
+    'application/jsonfoo',
+    'application/json, text/plain',
+    'text/plain, application/json',
+    undefined,
+  ])(
     'refuses a body declared %s with 415',
     async (contentType) => {
       const result = await readJson(json(contentType), Body);
@@ -95,7 +107,7 @@ describe('readJson', () => {
     },
   );
 
-  it.each(['application/json', 'application/json; charset=utf-8', 'Application/JSON'])(
+  it.each(['application/json', 'application/json; charset=utf-8', ' Application/JSON ;charset=utf-8'])(
     'reads a body declared %s',
     async (contentType) => {
       expect(await readJson(json(contentType), Body)).toEqual({ name: 'Casey' });

@@ -63,7 +63,8 @@ export async function consoleGate(
  * preflight, but cannot send JSON without one.
  */
 export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T | Response> {
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+  const mediaType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  if (mediaType !== 'application/json') {
     return noStoreJson({ error: 'the request body must be application/json' }, 415);
   }
   let raw: unknown;
@@ -81,10 +82,17 @@ export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promi
 
 const SAFE_METHODS: Readonly<Record<string, true>> = { GET: true, HEAD: true, OPTIONS: true };
 
-function originOf(url: string | null): string | null {
-  if (!url) return null;
+/**
+ * The origin a header claims. An `Origin` header is already an origin, so it
+ * must equal its own parsed form: `http://user@host`, a trailing path or a
+ * list of several origins are refused, not normalised into a match. A `Referer`
+ * is a whole URL, so only its origin is taken.
+ */
+function originOf(value: string | null, isOriginHeader = false): string | null {
+  if (!value) return null;
   try {
-    return new URL(url).origin;
+    const origin = new URL(value).origin;
+    return isOriginHeader && origin !== value ? null : origin;
   } catch {
     return null;
   }
@@ -100,7 +108,7 @@ function originOf(url: string | null): string | null {
 export function originAllowed(request: Request, publicBaseUrl: string | undefined): boolean {
   if (SAFE_METHODS[request.method] === true) return true;
   const claimed = request.headers.has('origin')
-    ? originOf(request.headers.get('origin'))
+    ? originOf(request.headers.get('origin'), true)
     : originOf(request.headers.get('referer'));
   if (claimed === null) return false;
   return claimed === new URL(request.url).origin || claimed === originOf(publicBaseUrl ?? null);
