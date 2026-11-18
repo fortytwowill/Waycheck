@@ -1,6 +1,7 @@
 import { SWEEP_PENDING_MIN_AGE_MIN } from '../../config';
 import { findPendingOlderThan, recoverStrandedClaims } from '../../db/repo/message-log';
 import type { Deps } from '../../deps';
+import { addMinutes } from '../../clock';
 
 /**
  * The outbox safety net, run on a schedule. Two jobs in one pass:
@@ -13,18 +14,12 @@ import type { Deps } from '../../deps';
  * nobody is told while the Traveller believes someone is watching.
  */
 
-const MS_PER_MINUTE = 60_000;
-
-function minutesBefore(instant: Date, minutes: number): Date {
-  return new Date(instant.getTime() - minutes * MS_PER_MINUTE);
-}
-
 export async function runMessageSweep(deps: Deps): Promise<void> {
   const now = deps.clock.now();
 
   const recovered = await recoverStrandedClaims(
     deps.db,
-    minutesBefore(now, deps.config.sendClaimTimeoutMin),
+    addMinutes(now, -deps.config.sendClaimTimeoutMin),
     now,
   );
   for (const row of recovered) {
@@ -35,7 +30,7 @@ export async function runMessageSweep(deps: Deps): Promise<void> {
     });
   }
 
-  const due = await findPendingOlderThan(deps.db, minutesBefore(now, SWEEP_PENDING_MIN_AGE_MIN));
+  const due = await findPendingOlderThan(deps.db, addMinutes(now, -SWEEP_PENDING_MIN_AGE_MIN));
   for (const row of due) {
     await deps.enqueue('message.send', { messageId: row.id });
   }

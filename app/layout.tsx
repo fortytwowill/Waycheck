@@ -1,5 +1,6 @@
 import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
+import './globals.css';
 
 import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core';
 import type { Metadata } from 'next';
@@ -21,7 +22,7 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Waycheck',
+  title: { default: 'Waycheck', template: 'Waycheck - %s' },
   description: 'Journey management by SMS for people who travel by road.',
 };
 
@@ -33,10 +34,17 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en-CA" {...mantineHtmlProps}>
       <head>
-        {/* Prevents a flash of the wrong colour scheme before hydration. */}
-        <ColorSchemeScript />
+        {/* Prevents a flash of the wrong colour scheme before hydration. A browser
+            extension can inject its own <script> into <head> ahead of this one;
+            React then matches the two by tag and reports an attribute mismatch on
+            every load (seen with a Chrome extension's popups-script.js). That
+            warning is about someone else's node, so it is silenced on this
+            element only. */}
+        <ColorSchemeScript suppressHydrationWarning />
       </head>
-      <body className={`${outfit.variable} ${jetBrainsMono.variable}`}>
+      {/* Grammarly and similar extensions add attributes to <body> before React
+          loads; the mismatch is theirs, so it is silenced on this element only. */}
+      <body className={`${outfit.variable} ${jetBrainsMono.variable}`} suppressHydrationWarning>
         <Providers>
           {children}
           <BugReportFooter />

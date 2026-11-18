@@ -1,0 +1,1 @@
+ALTER TABLE "platform_setting" ADD COLUMN "watchdog_check_requested_at" timestamp with time zone;

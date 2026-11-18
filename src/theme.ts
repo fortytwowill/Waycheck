@@ -1,4 +1,4 @@
-import { Card, createTheme } from '@mantine/core';
+import { Card, createTheme, type CSSVariablesResolver } from '@mantine/core';
 import surfaces from './components/ui/surfaces.module.css';
 
 /**
@@ -25,6 +25,8 @@ export const BRAND_GRADIENT = {
 
 export const theme = createTheme({
   primaryColor: 'blue',
+  // Mantine's default light shade (6) puts white button text at 3.56:1; 8 is 5.02:1.
+  primaryShade: { light: 8, dark: 8 },
   fontFamily: FONT_SANS,
   fontFamilyMonospace: FONT_MONO,
   headings: {
@@ -57,5 +59,25 @@ export const theme = createTheme({
         radius: 'md',
       },
     },
+  },
+});
+
+/**
+ * Text colours Mantine ships below 4.5:1 on the Console's real backgrounds.
+ * They are CSS variables used by every `c="dimmed"`, `c="red"` and required
+ * asterisk, so one fix here covers all of them. Measured against #fff (light)
+ * and #242424 / #2e2e2e (dark page / card): dimmed 3.32 -> 4.69 and 3.53 -> 6.85,
+ * red text 3.28 -> 4.51, error asterisk 3.44 (dark) -> 5.59.
+ */
+export const cssVariablesResolver: CSSVariablesResolver = () => ({
+  variables: {},
+  light: {
+    '--mantine-color-dimmed': '#6c757d',
+    '--mantine-color-red-text': 'var(--mantine-color-red-8)',
+    '--mantine-color-error': 'var(--mantine-color-red-8)',
+  },
+  dark: {
+    '--mantine-color-dimmed': 'var(--mantine-color-dark-1)',
+    '--mantine-color-error': 'var(--mantine-color-red-5)',
   },
 });

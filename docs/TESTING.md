@@ -10,7 +10,7 @@ vitest, real Postgres from Docker Compose (`db-test` service on port 5433, `DATA
 |---|---|---|---|
 | Unit | `src/server/domain/**` pure functions, and the modules around them that need no database: the clock, the config loader, the logger and the web process's `register` | none | `FixedClock` |
 | Integration | `handleInbound`, job handlers, transitions, repos | real, truncated between tests | `FixedClock`, advanced by hand |
-| End to end | the inbound path and the real job handlers together: a full Journey from `JOURNEY` to `ARRIVED`, with every text carried by real pg-boss jobs. It calls `handleInbound` directly, the same path `pnpm sim` takes, rather than running the simulator script | real | `FixedClock` with the job runner driven by `boss.fetch` in the test |
+| End to end | the inbound path and the real job handlers together: a full Journey from `JOURNEY` to `ARRIVED`, with every text carried by real pg-boss jobs. It calls `handleInbound` directly, the same path `bun run sim` takes, rather than running the simulator script | real | `FixedClock` with the job runner driven by `boss.fetch` in the test |
 
 Do not sleep in tests. Advance the injected clock and run due jobs explicitly.
 
@@ -120,6 +120,9 @@ A deliberate runtime upgrade trips it on purpose. `delete from tz_baseline;` is
 the way through, and the timings are worth re-checking when you do. Still deploy
 every process from one image: the guard turns a silent hour into a refusal, not
 into agreement.
+
+Bun does not report its tzdata (`tz_baseline.tzdata` reads `unknown`); the image
+loads ICU 2026f files, see ADR 0012.
 
 A test that reads the job queue's depth must call `clearJobQueue` in its
 `beforeEach`. The Waycheck tables are truncated between cases but pg-boss's are

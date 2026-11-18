@@ -1,7 +1,9 @@
-import { claimVoiceCall, findById, findJourneyParties } from '../../db/repo/check-in';
+import { claimVoiceCall } from '../../db/repo/check-in';
 import { insertOutbound } from '../../db/repo/message-log';
 import type { Deps } from '../../deps';
 import { QUEUE_PAYLOADS } from '../queues';
+import { loadCheckInForJob } from '../job-guards';
+import { addMinutes } from '../../clock';
 
 /**
  * Closes a Check-in's SMS reply window, T1 in `SPEC.md` "Escalation ladders".
@@ -17,40 +19,17 @@ import { QUEUE_PAYLOADS } from '../queues';
  * together.
  */
 
-const MS_PER_MINUTE = 60_000;
-
 export async function runCheckInWindow(deps: Deps, payload: unknown): Promise<void> {
   const { checkInId } = QUEUE_PAYLOADS['checkin.window'].parse(payload);
   const log = deps.log.child({ checkInId });
   const now = deps.clock.now();
 
-  const current = await findById(deps.db, checkInId);
-  if (!current) {
-    // Invariant 1: never swallow. A job for a row that does not exist is a bug.
-    throw new Error(`checkin.window: check_in ${checkInId} does not exist`);
-  }
-
-  if (current.state !== 'prompted') {
-    // Answered, already flagged, or never prompted. Nothing is owed either way.
-    log.debug('checkin.window: the Check-in is not awaiting a reply', { state: current.state });
-    return;
-  }
-
-  const parties = await findJourneyParties(deps.db, current.journeyId);
-  if (!parties) {
-    throw new Error(
-      `checkin.window: journey ${current.journeyId} is missing its Company, Traveller or Monitor`,
-    );
-  }
-
-  const { journey } = parties;
-  if (journey.state !== 'underway') {
-    // The Journey answered or closed after the prompt went out: this stale
-    // check-in is history. Calling for a keypress, or flagging it and paging
-    // the Monitor, would be an alert about somebody who is already safe.
-    log.debug('checkin.window: the Journey is no longer underway', { state: journey.state });
-    return;
-  }
+  const loaded = await loadCheckInForJob(deps, 'checkin.window', log, checkInId, 'prompted');
+  if (!loaded) return;
+  const {
+    current,
+    parties: { journey },
+  } = loaded;
 
   const queued = await deps.db.transaction(async (tx) => {
     const claimed = await claimVoiceCall(tx, current.id, now);
@@ -86,7 +65,7 @@ export async function runCheckInWindow(deps: Deps, payload: unknown): Promise<vo
     'checkin.voice.window',
     { checkInId: current.id },
     {
-      startAfter: new Date(now.getTime() + deps.config.voiceReplyWindowMin * MS_PER_MINUTE),
+      startAfter: addMinutes(now, deps.config.voiceReplyWindowMin),
       singletonKey: `checkin.voice.window:${current.id}`,
     },
   );

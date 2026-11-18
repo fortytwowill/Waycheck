@@ -1,4 +1,5 @@
-# Local development infrastructure. Web and worker run with pnpm in development.
+# Local development infrastructure. Web and worker run with Bun in development.
+# Run with Kiri (`kiri compose …`), never Docker Desktop, Colima or OrbStack.
 # Production uses a separate docker-compose.prod.yml (added with the Dockerfile).
 # Passwords here are throwaway development values. Every port binds to 127.0.0.1 only.
 # Image tags are pinned to exact patch versions. A floating major such as
@@ -33,19 +34,19 @@ services:
       interval: 5s
       retries: 10
 
-  # --- Development tools. Off by default. Start with: docker compose --profile dev-tools up -d ---
+  # --- Development tools. Off by default. Start with: kiri compose --profile dev-tools up -d ---
   mailpit:
     profiles: ["dev-tools"]
     image: axllent/mailpit:v1.33.0
     ports:
-      - "127.0.0.1:1025:1025"   # SMTP, the app sends here
-      - "127.0.0.1:8025:8025"   # web inbox
+      - "127.0.0.1:${SMTP_PORT:-1025}:1025"        # SMTP, the app sends here
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"  # web inbox
     environment:
       MP_MAX_MESSAGES: "500"
 
   # Public HTTPS tunnel so Twilio can reach a local webhook. Needed whenever a
   # real Twilio number points at this machine; unused while SMS_PROVIDER=fake.
-  # Start with: docker compose --profile tunnel up -d tunnel
+  # Start with: kiri compose --profile tunnel up -d tunnel
   tunnel:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:2026.10.7

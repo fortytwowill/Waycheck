@@ -1,5 +1,6 @@
 import { findAwaitingReply } from '../../db/repo/check-in';
-import { findFallbackAt, findFallbacks } from '../../db/repo/person';
+import { findById as findJourneyById } from '../../db/repo/journey';
+import { findFallbacksAfter } from '../../db/repo/person';
 import {
   findById,
   findSendTarget,
@@ -17,6 +18,7 @@ import {
 } from '../../domain/delivery';
 import { undeliveredAlertEmail } from '../../domain/messages';
 import { QUEUE_PAYLOADS } from '../queues';
+import { addMinutes } from '../../clock';
 
 /**
  * Was the alert actually received? `SPEC.md` Reliability 1 and 2.
@@ -30,8 +32,6 @@ import { QUEUE_PAYLOADS } from '../queues';
  * and the Fallback list between them in Reliability 2 are later child issues,
  * and this handler skips to the end rather than pretending they happened.
  */
-
-const MS_PER_MINUTE = 60_000;
 
 /** Sends the Undelivered Alert. The end of the escalation Waycheck can perform. */
 async function raiseUndeliveredAlert(deps: Deps, row: MessageLog): Promise<void> {
@@ -121,7 +121,7 @@ async function queueNextAttempt(
     'message.confirm',
     { messageId: next.id },
     {
-      startAfter: new Date(now.getTime() + deps.config.deliveryWaitMin * MS_PER_MINUTE),
+      startAfter: addMinutes(now, deps.config.deliveryWaitMin),
       singletonKey: `message.confirm:${next.id}`,
     },
   );
@@ -228,7 +228,13 @@ export async function runMessageConfirm(deps: Deps, payload: unknown): Promise<v
     throw new Error(`message_log ${row.id} cannot be escalated: no recipient or dedupe key`);
   }
 
-  const fallbacks = await findFallbacks(deps.db, row.companyId);
+  const journey = row.journeyId ? await findJourneyById(deps.db, row.journeyId) : undefined;
+  const fallbacks = await findFallbacksAfter(
+    deps.db,
+    row.companyId,
+    'monitor',
+    journey?.monitorId ?? null,
+  );
   const step = nextEscalation(row.dedupeKey, fallbacks.length);
 
   switch (step.kind) {
@@ -259,13 +265,13 @@ export async function runMessageConfirm(deps: Deps, payload: unknown): Promise<v
       return;
 
     case 'fallback': {
-      // Read by position, so a list edited mid-escalation cannot change which
-      // person this rung meant.
-      const person = await findFallbackAt(deps.db, row.companyId, step.position);
+      // The k-th person after the Journey's own Monitor, read from the list as
+      // it is now.
+      const person = fallbacks[step.position - 1];
 
       if (!person) {
-        // The list shortened under us. Better to tell the operator than to
-        // skip a person silently.
+        // Unreachable while nextEscalation counts this same list; kept so a
+        // future change cannot skip the operator silently.
         deps.log.error('the Fallback at this position has gone; ending the ladder', {
           messageId: row.id,
           position: step.position,

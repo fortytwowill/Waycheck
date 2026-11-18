@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { recordBeat, WORKER_PROCESS, openOutage } from '@/server/db/repo/watchdog';
+import { saveWatchdogIntervalSec } from '@/server/db/repo/platform-setting';
+import { recordBeat, WATCHDOG_PROCESS, WORKER_PROCESS, openOutage } from '@/server/db/repo/watchdog';
 import { readLiveBoard } from '@/server/db/repo/live-board';
 import { insertOutbound } from '@/server/db/repo/message-log';
-import { checkIn, journey, messageLog, type Journey } from '@/server/db/schema';
+import { insertPendingApproval } from '@/server/db/repo/approval';
+import { insertArrivalExtension } from '@/server/db/repo/arrival-extension';
+import { authUser, checkIn, journey, messageLog, type Journey } from '@/server/db/schema';
 import { eq } from 'drizzle-orm';
 
 import {
@@ -179,6 +182,58 @@ describe('the rows', () => {
   });
 });
 
+describe('the Expected time', () => {
+  // protects: a late START shows the moment Waycheck will ask "Have you arrived?", not the declared arrival
+  // fails_when: Expected still reads the declared 12:00 after a 30-minute-late START
+  // no_claim: does not cover how the browser formats the time
+  it('is the real start plus the declared duration', async () => {
+    // Declared departure NOW-60 min, declared arrival NOW+120 min: 180 minutes. Started at NOW-30 min.
+    const startedAt = new Date(NOW.getTime() - 30 * MS_PER_MINUTE);
+    await underwayJourney();
+    await harness.db
+      .update(journey)
+      .set({ plannedDeparture: new Date(NOW.getTime() - 60 * MS_PER_MINUTE), startedAt });
+
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
+
+    expect(row?.expectedArrival.getTime()).toBe(startedAt.getTime() + 180 * MS_PER_MINUTE);
+  });
+
+  // protects: an extended Journey shows the extended time, how many extensions, and its newest Approval
+  // fails_when: the board keeps the old time, loses the count, or reads an older Approval
+  // no_claim: does not cover denied or withdrawn Approvals (their badge logic is the page's)
+  it('is the Arrival Extension, with its count and pending Approval', async () => {
+    const active = await underwayJourney();
+    const extended = new Date(NOW.getTime() + 300 * MS_PER_MINUTE);
+    await harness.db.insert(authUser).values({
+      id: 'auth-monitor', name: 'Morgan', email: 'm@example.com', emailVerified: true, createdAt: NOW, updatedAt: NOW,
+    });
+    await harness.db
+      .update(journey)
+      .set({ arrivalExtendedTo: extended, extensionCount: 1 })
+      .where(eq(journey.id, active.id));
+    const extension = await insertArrivalExtension(
+      harness.db,
+      {
+        journeyId: active.id, seq: 1, requestedByUserId: 'auth-monitor',
+        previousArrival: new Date(NOW.getTime() + 120 * MS_PER_MINUTE), newArrival: extended,
+        reason: 'Traffic', riskScoreBefore: 5, riskScoreAfter: 6,
+      },
+      NOW,
+    );
+    await insertPendingApproval(
+      harness.db,
+      { companyId: fixture.company.id, journeyId: active.id, arrivalExtensionId: extension.id },
+      NOW,
+    );
+
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
+
+    expect(row).toMatchObject({ extensionCount: 1, approvalState: 'pending' });
+    expect(row?.expectedArrival.getTime()).toBe(extended.getTime());
+  });
+});
+
 describe('the health banner', () => {
   it('reports the heartbeat age in seconds', async () => {
     await recordBeat(harness.db, WORKER_PROCESS, new Date(NOW.getTime() - 12_000));
@@ -204,5 +259,25 @@ describe('the health banner', () => {
 
     expect(board.health.outageOpen).toBe(true);
     expect(board.health.outageSince).toEqual(since);
+  });
+
+  it('says when the Watchdog next checks, from its last check and the Settings interval', async () => {
+    await recordBeat(harness.db, WATCHDOG_PROCESS, new Date(NOW.getTime() - 20_000));
+    await saveWatchdogIntervalSec(harness.db, 90, 'test', NOW);
+
+    const { health } = await readLiveBoard(harness.db, NOW, fixture.company.id);
+
+    expect(health.watchdogNextCheckInSec).toBe(70);
+    expect(health.watchdogIntervalSec).toBe(90);
+  });
+
+  it('goes negative when the Watchdog is overdue, and null when it never ran, on the default interval', async () => {
+    const never = await readLiveBoard(harness.db, NOW, fixture.company.id);
+    expect(never.health.watchdogNextCheckInSec).toBeNull();
+    expect(never.health.watchdogIntervalSec).toBe(60);
+
+    await recordBeat(harness.db, WATCHDOG_PROCESS, new Date(NOW.getTime() - 100_000));
+    const overdue = await readLiveBoard(harness.db, NOW, fixture.company.id);
+    expect(overdue.health.watchdogNextCheckInSec).toBe(-40);
   });
 });

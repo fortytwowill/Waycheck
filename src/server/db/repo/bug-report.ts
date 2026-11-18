@@ -2,6 +2,7 @@ import { and, eq, gte, sql } from 'drizzle-orm';
 
 import type { Executor } from '../client';
 import { bugReport, type BugReport } from '../schema';
+import { addMinutes } from '../../clock';
 
 /** Queries against `bug_report`. No business rules. */
 
@@ -34,7 +35,7 @@ export async function countRecentByIp(
   windowEnd: Date,
   windowMin: number,
 ): Promise<number> {
-  const windowStart = new Date(windowEnd.getTime() - windowMin * 60_000);
+  const windowStart = addMinutes(windowEnd, -windowMin);
   const [row] = await exec
     .select({ count: sql<number>`count(*)::int` })
     .from(bugReport)

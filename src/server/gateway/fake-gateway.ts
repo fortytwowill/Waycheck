@@ -11,7 +11,7 @@ import {
 
 /**
  * The only gateway in the slice. Records every message in memory, prints it
- * through the logger so a manual `pnpm sim` run shows the conversation, and can
+ * through the logger so a manual `bun run sim` run shows the conversation, and can
  * be told to fail so tests exercise the retry path without a network.
  *
  * Safety invariant 5: development and tests use this, never a real provider.
@@ -83,7 +83,7 @@ export class FakeGateway implements MessageGateway {
     this.#counter += 1;
     // Unique across process runs, not only within one. `provider_sid` is
     // uniquely indexed, so a counter that restarts at 1 collides with the rows
-    // an earlier `pnpm worker` or `pnpm watchdog` run left in the development
+    // an earlier `bun run worker` or `bun run watchdog` run left in the development
     // database, and the send is recorded as failed although it went out.
     const providerSid = `FAKE-${this.#run}-${String(this.#counter).padStart(4, '0')}`;
     this.#sent.push({ ...input, providerSid });

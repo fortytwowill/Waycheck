@@ -1,8 +1,9 @@
 import { findById, transitionJourney } from '../../db/repo/journey';
 import type { Deps } from '../../deps';
 import { journeyClosed } from '../../domain/messages';
-import { queueText } from '../../outbox';
+import { enqueueAll, queueText } from '../../outbox';
 import { QUEUE_PAYLOADS, type PendingJob } from '../queues';
+import { MS_PER_MINUTE } from '../../clock';
 
 /**
  * Closes a declared Journey the Traveller never started.
@@ -14,8 +15,6 @@ import { QUEUE_PAYLOADS, type PendingJob } from '../queues';
  * Safety invariant 3: state and time are both re-read, so running twice closes
  * it once and a Journey started in the meantime is left alone.
  */
-
-const MS_PER_MINUTE = 60_000;
 
 export async function runReadyExpire(deps: Deps, payload: unknown): Promise<void> {
   const { journeyId } = QUEUE_PAYLOADS['ready.expire'].parse(payload);
@@ -60,7 +59,5 @@ export async function runReadyExpire(deps: Deps, payload: unknown): Promise<void
     log.info('ready Journey expired because START never arrived');
   });
 
-  for (const job of jobs) {
-    await deps.enqueue(job.queue, job.payload, job.options);
-  }
+  await enqueueAll(deps.enqueue, jobs);
 }

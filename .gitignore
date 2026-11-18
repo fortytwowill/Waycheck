@@ -10,6 +10,12 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 
+# AppleDouble sidecars macOS writes beside every file on an ExFAT volume
+._*
+
+# Originals kept while checking the WebP conversion; delete once confirmed
+image-originals-backup/
+
 # Session scratch, rewritten by tooling on every run
 .gstack/
 HANDOFF.md

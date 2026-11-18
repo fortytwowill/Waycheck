@@ -1,8 +1,13 @@
 import { sql } from 'drizzle-orm';
 
-import { WATCHDOG_PURPOSES } from './message-log';
-import { findOpenOutage, readBeat, WORKER_PROCESS } from './watchdog';
+import { WATCHDOG_INTERVAL_DEFAULT_SEC } from '../../config';
+import { WATCHDOG_PURPOSES_SQL } from './message-log';
+import { toDate, toDateOrNull, type RawTimestamp } from './raw-timestamp';
+import { readWatchdogIntervalSec } from './platform-setting';
+import { findOpenOutage, readBeat, WATCHDOG_PROCESS, WORKER_PROCESS } from './watchdog';
 import type { Executor } from '../client';
+import type { ApprovalState } from '../schema';
+import { MS_PER_SECOND } from '../../clock';
 
 /**
  * What the Live Board shows, in one query per board (`SPEC.md` Reliability 7).
@@ -35,6 +40,12 @@ export interface BoardRow {
    * Mode texts, which are not alerts about this Journey.
    */
   readonly undeliveredAlertCount: number;
+  /** Null for a Journey declared before Risk Scores existed. */
+  readonly riskScore: number | null;
+  /** Arrival Extensions so far; the Expected time already counts them. */
+  readonly extensionCount: number;
+  /** The newest Approval on the Journey, if an extension ever needed one. */
+  readonly approvalState: ApprovalState | null;
 }
 
 export interface BoardHealthData {
@@ -42,6 +53,13 @@ export interface BoardHealthData {
   readonly heartbeatAgeSec: number | null;
   readonly outageOpen: boolean;
   readonly outageSince: Date | null;
+  /**
+   * Seconds until the Watchdog's next check: its last recorded check plus the
+   * interval, minus now. Negative when overdue; null when it has never run.
+   */
+  readonly watchdogNextCheckInSec: number | null;
+  /** The interval set in Settings, which the countdown restarts from. */
+  readonly watchdogIntervalSec: number;
 }
 
 export interface LiveBoard {
@@ -51,21 +69,6 @@ export interface LiveBoard {
   readonly readAt: Date;
 }
 
-const MS_PER_SECOND = 1000;
-
-/**
- * The Watchdog's purposes as a parameterised list.
- *
- * Built with `sql.join` of individual placeholders rather than bound as one
- * array: the driver sends a JS array as a record, which Postgres refuses with
- * "op ANY/ALL (array) requires array on right side". Every value is still a
- * parameter, never interpolated text.
- */
-const watchdogPurposeList = sql.join(
-  WATCHDOG_PURPOSES.map((purpose) => sql`${purpose}`),
-  sql`, `,
-);
-
 /**
  * Every Journey underway with the Check-in state a Monitor needs at a glance.
  *
@@ -73,25 +76,6 @@ const watchdogPurposeList = sql.join(
  * board refreshes every 15 seconds per viewer, and a row assembled from four
  * queries could show a Check-in as both answered and overdue.
  */
-/**
- * A timestamp as it comes back from a hand-written query.
- *
- * Drizzle's query builder parses a timestamptz into a `Date` because it knows
- * the column's type. `execute` does not: a subselect has no column to take a
- * type from, and the value arrives as `2026-07-15 15:40:00+00`. Typing these as
- * `Date` was a lie that would have surfaced as `startedAt.getTime is not a
- * function` on the page, so the conversion is explicit and accepts both shapes.
- */
-type RawTimestamp = Date | string;
-
-function toDate(value: RawTimestamp): Date {
-  return value instanceof Date ? value : new Date(value);
-}
-
-function toDateOrNull(value: RawTimestamp | null): Date | null {
-  return value === null ? null : toDate(value);
-}
-
 async function readRows(exec: Executor, companyId: string): Promise<readonly BoardRow[]> {
   const rows = await exec.execute<{
     journey_id: string;
@@ -106,6 +90,9 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     next_check_in_due_at: RawTimestamp | null;
     flagged_count: number;
     undelivered_alert_count: number;
+    risk_score: number | null;
+    extension_count: number;
+    approval_state: ApprovalState | null;
   }>(sql`
     select
       j.id                as journey_id,
@@ -115,7 +102,12 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
       j.start_point       as start_point,
       j.destination       as destination,
       j.started_at        as started_at,
-      j.expected_arrival  as expected_arrival,
+      coalesce(j.arrival_extended_to, j.started_at + (j.expected_arrival - j.planned_departure))
+                          as expected_arrival,
+      j.risk_score        as risk_score,
+      j.extension_count   as extension_count,
+      (select a.state from approval a where a.journey_id = j.id
+         order by a.created_at desc limit 1)                      as approval_state,
       (select max(c.replied_at) from check_in c
          where c.journey_id = j.id and c.state = 'confirmed')     as last_check_in_at,
       (select min(c.due_at) from check_in c
@@ -126,7 +118,7 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
          where ml.journey_id = j.id
            and ml.direction = 'outbound'
            and ml.status in ('undelivered', 'failed')
-           and ml.purpose not in (${watchdogPurposeList}))       as undelivered_alert_count
+           and ml.purpose not in (${WATCHDOG_PURPOSES_SQL}))       as undelivered_alert_count
     from journey j
     join person t on t.id = j.traveller_id
     join person m on m.id = j.monitor_id
@@ -148,6 +140,9 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     nextCheckInDueAt: toDateOrNull(row.next_check_in_due_at),
     flaggedCount: row.flagged_count,
     undeliveredAlertCount: row.undelivered_alert_count,
+    riskScore: row.risk_score,
+    extensionCount: row.extension_count,
+    approvalState: row.approval_state,
   }));
 }
 
@@ -166,11 +161,14 @@ export async function readLiveBoard(
   now: Date,
   companyId: string,
 ): Promise<LiveBoard> {
-  const [rows, beatAt, outage] = await Promise.all([
+  const [rows, beatAt, outage, watchdogBeatAt, storedIntervalSec] = await Promise.all([
     readRows(exec, companyId),
     readBeat(exec, WORKER_PROCESS),
     findOpenOutage(exec),
+    readBeat(exec, WATCHDOG_PROCESS),
+    readWatchdogIntervalSec(exec),
   ]);
+  const watchdogIntervalSec = storedIntervalSec ?? WATCHDOG_INTERVAL_DEFAULT_SEC;
 
   return {
     rows,
@@ -181,6 +179,14 @@ export async function readLiveBoard(
           : Math.max(0, Math.round((now.getTime() - beatAt.getTime()) / MS_PER_SECOND)),
       outageOpen: outage !== undefined,
       outageSince: outage?.startedAt ?? null,
+      watchdogNextCheckInSec:
+        watchdogBeatAt === null
+          ? null
+          : Math.round(
+              (watchdogBeatAt.getTime() + watchdogIntervalSec * MS_PER_SECOND - now.getTime()) /
+                MS_PER_SECOND,
+            ),
+      watchdogIntervalSec,
     },
     readAt: now,
   };

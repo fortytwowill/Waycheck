@@ -81,6 +81,7 @@ export function BugReportFooter() {
       <Text ta="center" size="xs">
         <a
           href="#"
+          className="bug-report-link"
           onClick={(event) => {
             event.preventDefault();
             setOpened(true);
@@ -105,7 +106,9 @@ export function BugReportFooter() {
               label="What happened?"
               description="What you did, what you expected, and what you saw instead."
               required
+              autosize
               minRows={4}
+              maxRows={10}
               maxLength={2000}
               value={description}
               onChange={(event) => setDescription(event.currentTarget.value)}

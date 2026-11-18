@@ -4,21 +4,23 @@ import {
   markReprompted,
   transitionCheckIn,
 } from '../db/repo/check-in';
+import { withdrawPendingApproval } from '../approval-flow';
 import { transitionJourney } from '../db/repo/journey';
-import { findSoleMonitor } from '../db/repo/person';
+import { findPersonById } from '../db/repo/person';
 import { findOpenOutage } from '../db/repo/watchdog';
-import type { Journey } from '../db/schema';
+import type { Journey, Person } from '../db/schema';
 import {
   arrivalThanks,
   checkInNoneDue,
   checkInReprompt,
   monitorAlertNotArrived,
+  monitorArrivalNotice,
   monitorWillCall,
   startConfirmation,
   startRefusedDegraded,
 } from '../domain/messages';
 import type { ReplyClass } from '../domain/reply';
-import { checkInDueTimes, effectiveArrival } from '../domain/schedule';
+import { arrivalRoundKey, checkInDueTimes, dueArrival, effectiveArrival } from '../domain/schedule';
 import { queueText } from '../outbox';
 import { reply, type FlowContext } from './flow-context';
 
@@ -30,6 +32,17 @@ import { reply, type FlowContext } from './flow-context';
  * The declaration half is `declaration-flow.ts`. Both run inside
  * `handleInbound`'s transaction and only collect jobs (safety invariant 2).
  */
+
+/**
+ * The Monitor this Journey was declared with. Not read from the Company's list:
+ * an Admin may have moved someone else to the top since, and the alert goes to
+ * this person, so the Traveller must be told this person.
+ */
+async function journeyMonitor(ctx: FlowContext, active: Journey): Promise<Person> {
+  const monitor = await findPersonById(ctx.exec, ctx.company.id, active.monitorId);
+  if (!monitor) throw new Error(`Journey ${active.id} names a Monitor who does not exist`);
+  return monitor;
+}
 
 /** A `ready` Journey has every declared value; reaching here without one is a bug. */
 interface Declared {
@@ -74,7 +87,7 @@ async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
   const declared = declaredOrThrow(active);
   const arrival = effectiveArrival(ctx.now, declared.plannedDeparture, declared.expectedArrival);
   const dueTimes = checkInDueTimes(ctx.now, arrival);
-  const monitor = await findSoleMonitor(ctx.exec, ctx.company.id);
+  const monitor = await journeyMonitor(ctx, active);
 
   const underway = await transitionJourney(
     ctx.exec,
@@ -164,6 +177,25 @@ async function markArrived(ctx: FlowContext, active: Journey): Promise<void> {
   );
 
   await reply(ctx, 'arrival_thanks', arrivalThanks({ destination }), arrived.id);
+  await withdrawPendingApproval(ctx.exec, active.id, ctx.now);
+  await queueText(
+    ctx.exec,
+    ctx.jobs,
+    {
+      companyId: ctx.company.id,
+      personId: active.monitorId,
+      journeyId: active.id,
+      purpose: 'monitor_arrival_notice',
+      body: monitorArrivalNotice({
+        travellerName: ctx.traveller.name,
+        destination,
+        arrivedAt: ctx.now,
+        zone: ctx.company.timeZone,
+      }),
+      dedupeKey: `monitor_arrival_notice:${active.id}`,
+    },
+    ctx.now,
+  );
   ctx.deps.log.info('journey arrived', { journeyId: arrived.id });
 }
 
@@ -178,7 +210,7 @@ async function reportNotArrived(ctx: FlowContext, active: Journey): Promise<void
   if (!startedAt) {
     throw new Error(`Journey ${active.id} is underway with no started_at`);
   }
-  const monitor = await findSoleMonitor(ctx.exec, ctx.company.id);
+  const monitor = await journeyMonitor(ctx, active);
 
   await queueText(
     ctx.exec,
@@ -192,14 +224,10 @@ async function reportNotArrived(ctx: FlowContext, active: Journey): Promise<void
         travellerName: ctx.traveller.name,
         travellerPhone: ctx.traveller.phone,
         destination: declared.destination,
-        expectedAt: effectiveArrival(
-          startedAt,
-          declared.plannedDeparture,
-          declared.expectedArrival,
-        ),
+        expectedAt: dueArrival(active),
         zone: ctx.company.timeZone,
       }),
-      dedupeKey: `monitor_alert_not_arrived:${active.id}`,
+      dedupeKey: arrivalRoundKey('monitor_alert_not_arrived', active.id, active.extensionCount),
     },
     ctx.now,
   );

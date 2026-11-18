@@ -3,7 +3,7 @@
 import { Button, Tooltip } from '@mantine/core';
 import { IconDeviceLaptop, IconMoon, IconSun } from '@tabler/icons-react';
 import { useMantineColorScheme, type MantineColorScheme } from '@mantine/core';
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 
 /**
  * The light / system / dark toggle, in the iCTRL and Grapplr pattern: a small
@@ -11,7 +11,8 @@ import type { ReactNode } from 'react';
  * manager (localStorage), with "system" following the device setting.
  */
 
-const OPTIONS: ReadonlyArray<{
+/** The three choices. The Console header's phone menu lists the same ones. */
+export const THEME_OPTIONS: ReadonlyArray<{
   value: MantineColorScheme;
   label: string;
   icon: ReactNode;
@@ -21,13 +22,22 @@ const OPTIONS: ReadonlyArray<{
   { value: 'dark', label: 'Dark', icon: <IconMoon size={14} /> },
 ];
 
+// False while the server renders and while the browser hydrates, true after:
+// the toggle can then show the stored choice without a hydration mismatch.
+const subscribeNever = () => () => {};
+
 export function ThemeToggle() {
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const { colorScheme: stored, setColorScheme } = useMantineColorScheme();
+  // Mantine reads localStorage during the first client render, but the server
+  // cannot, so a person who picked light or dark would hydrate against HTML
+  // that says "System". Until mounted, show what the server showed.
+  const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
+  const colorScheme = mounted ? stored : 'auto';
 
   return (
     <Tooltip label="Theme: light, system or dark" position="bottom">
       <Button.Group variant="segmented">
-        {OPTIONS.map((option) => (
+        {THEME_OPTIONS.map((option) => (
           <Button
             key={option.value}
             variant={colorScheme === option.value ? 'light' : 'default'}

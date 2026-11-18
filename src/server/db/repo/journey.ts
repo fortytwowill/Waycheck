@@ -1,8 +1,23 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { assertJourneyTransition } from '../../domain/transitions';
 import type { Executor } from '../client';
-import { journey, type CloseReason, type DeclarationStep, type Journey, type JourneyState } from '../schema';
+import {
+  company,
+  journey,
+  person,
+  type CloseReason,
+  type Company,
+  type DeclarationStep,
+  type Journey,
+  type JourneyState,
+  type NightTravelAnswer,
+  type Person,
+  type PhoneCoverage,
+  type RoadCondition,
+  type WeatherCondition,
+} from '../schema';
 
 /**
  * Queries against `journey`, plus the one function allowed to write
@@ -101,11 +116,20 @@ export interface JourneyPatch {
   readonly plannedDeparture?: Date | undefined;
   readonly expectedArrival?: Date | undefined;
   readonly handsFree?: boolean | undefined;
+  readonly declaredWeather?: WeatherCondition | undefined;
+  readonly declaredWeatherNote?: string | undefined;
+  readonly declaredRoad?: RoadCondition | undefined;
+  readonly declaredRoadNote?: string | undefined;
+  readonly nightTravel?: NightTravelAnswer | undefined;
+  readonly phoneCoverage?: PhoneCoverage | undefined;
+  readonly riskScore?: number | undefined;
   readonly startedAt?: Date | undefined;
   readonly arrivalPromptSentAt?: Date | undefined;
   readonly arrivalAlertSentAt?: Date | undefined;
   readonly arrivedAt?: Date | undefined;
   readonly closeReason?: CloseReason | undefined;
+  readonly closedByUserId?: string | undefined;
+  readonly closeNote?: string | undefined;
   readonly lastInboundAt?: Date | undefined;
 }
 
@@ -137,5 +161,106 @@ export async function transitionJourney(
     .returning();
 
   if (!row) throw new StaleJourneyError(current.id, current.state);
+  return row;
+}
+
+/**
+ * Applies an Arrival Extension to an underway Journey: the new due time, the
+ * re-scored risk, and a clean slate for the arrival prompt and alert so the new
+ * round asks again. Conditional on `extension_count` still being what the caller
+ * read, so two extensions at once cannot both win; returns `undefined` when the
+ * Journey moved on. It writes no state column, so invariant 4 is untouched.
+ */
+export async function applyArrivalExtension(
+  exec: Executor,
+  current: Journey,
+  patch: { readonly arrivalExtendedTo: Date; readonly riskScore: number | null },
+  now: Date,
+): Promise<Journey | undefined> {
+  const [row] = await exec
+    .update(journey)
+    .set({
+      arrivalExtendedTo: patch.arrivalExtendedTo,
+      extensionCount: current.extensionCount + 1,
+      riskScore: patch.riskScore,
+      arrivalPromptSentAt: null,
+      arrivalAlertSentAt: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(journey.id, current.id),
+        eq(journey.state, 'underway'),
+        eq(journey.extensionCount, current.extensionCount),
+      ),
+    )
+    .returning();
+  return row;
+}
+
+/** The two once-per-round marks on a Journey: the arrival question and the not-arrived alert. */
+const ARRIVAL_MARK_COLUMN = {
+  prompt: 'arrivalPromptSentAt',
+  alert: 'arrivalAlertSentAt',
+} as const;
+
+/**
+ * Takes the one arrival prompt, or the one not-arrived alert, a Journey gets in
+ * its current round. Returns `undefined` when the Journey has moved on, the
+ * round changed (`extensionCount`) or another run already has it, which is how a
+ * job running twice acts once (invariant 3). The mark is a flag, not a state, so
+ * invariant 4 is untouched.
+ */
+export async function claimArrivalMark(
+  exec: Executor,
+  journeyId: string,
+  mark: keyof typeof ARRIVAL_MARK_COLUMN,
+  extensionCount: number,
+  now: Date,
+): Promise<Journey | undefined> {
+  const column = ARRIVAL_MARK_COLUMN[mark];
+  const [row] = await exec
+    .update(journey)
+    .set({ [column]: now, updatedAt: now })
+    .where(
+      and(
+        eq(journey.id, journeyId),
+        eq(journey.state, 'underway'),
+        isNull(journey[column]),
+        eq(journey.extensionCount, extensionCount),
+      ),
+    )
+    .returning();
+  return row;
+}
+
+const travellerPerson = alias(person, 'traveller');
+const monitorPerson = alias(person, 'monitor');
+
+/**
+ * Everyone and everything a timer job or an approval needs about a Journey: the
+ * Journey, its Company (for the time zone the texts are written in), the
+ * Traveller the prompt goes to and the Monitor the alert goes to. One query
+ * rather than four, because every one of those callers needs the same shape.
+ */
+export interface JourneyParties {
+  readonly journey: Journey;
+  readonly company: Company;
+  readonly traveller: Person;
+  readonly monitor: Person;
+}
+
+export async function findJourneyParties(
+  exec: Executor,
+  journeyId: string,
+): Promise<JourneyParties | undefined> {
+  const [row] = await exec
+    .select()
+    .from(journey)
+    .innerJoin(company, eq(company.id, journey.companyId))
+    .innerJoin(travellerPerson, eq(travellerPerson.id, journey.travellerId))
+    .innerJoin(monitorPerson, eq(monitorPerson.id, journey.monitorId))
+    .where(eq(journey.id, journeyId));
+
   return row;
 }

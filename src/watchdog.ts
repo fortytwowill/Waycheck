@@ -1,11 +1,13 @@
-import { systemClock } from './server/clock';
+import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
 import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
 import { createLogger } from './server/log';
 import { assertTimeZoneAgreement } from './server/tz-guard';
 import { startTracing, withSpan } from './server/tracing';
+import { claimWatchdogCheckRequest, readWatchdogIntervalSec } from './server/db/repo/platform-setting';
 import { runWatchdogCycle, type WatchdogDeps } from './server/watchdog/cycle';
+import { startWatchdogLoop } from './server/watchdog/loop';
 
 /**
  * The `watchdog` process: the fourth process, alongside `web`, `worker` and
@@ -20,8 +22,6 @@ import { runWatchdogCycle, type WatchdogDeps } from './server/watchdog/cycle';
 
 /** Seconds to wait for the dead-man URL before giving up on the ping. */
 const DEADMAN_TIMEOUT_SECONDS = 5;
-
-const MS_PER_SECOND = 1000;
 
 async function pingDeadman(url: string): Promise<void> {
   const response = await fetch(url, {
@@ -61,7 +61,6 @@ async function main(): Promise<void> {
   }
 
   log.info('watchdog started', {
-    intervalSec: config.watchdogIntervalSec,
     heartbeatStaleSec: config.heartbeatStaleSec,
     jobOverdueGraceMin: config.jobOverdueGraceMin,
   });
@@ -84,14 +83,23 @@ async function main(): Promise<void> {
     });
   };
 
-  await tick();
-  const timer = setInterval(() => void tick(), config.watchdogIntervalSec * MS_PER_SECOND);
+  const loop = startWatchdogLoop({
+    runCycle: tick,
+    readIntervalSec: () => readWatchdogIntervalSec(db),
+    claimCheckRequest: () => claimWatchdogCheckRequest(db),
+    nowMs: () => systemClock.now().getTime(),
+    log,
+    schedule: (callback, delayMs) => {
+      const timer = setTimeout(callback, delayMs);
+      return () => clearTimeout(timer);
+    },
+  });
 
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     if (stopping) return;
     stopping = true;
     log.info('watchdog stopping', { signal });
-    clearInterval(timer);
+    loop.stop();
     await close();
     log.info('watchdog stopped');
   };

@@ -55,9 +55,39 @@ The iCTRL theme has already been copied into `src/theme.ts`, with its stylesheet
 - Fonts: Outfit for text and headings, JetBrains Mono for numbers that must align (phone numbers, times). The layout loads them with `next/font/google`.
 - The glass Card variant and `BRAND_GRADIENT` stay as they are.
 
+### Contrast and touch size
+
+Mantine's defaults miss WCAG AA on the Console's backgrounds, so the theme corrects them once instead of per component:
+
+- `primaryShade` is 8 in both schemes (white text on `blue-6` is 3.56:1, on `blue-8` 5.02:1).
+- `cssVariablesResolver` in `src/theme.ts` (wired in `app/providers.tsx`) overrides `--mantine-color-dimmed`, `--mantine-color-red-text` and `--mantine-color-error`. Every `c="dimmed"`, `c="red"` and required asterisk inherits the fix. In components, never set a text colour with a literal hex. In dark mode dimmed (`dark-1`, 6.85:1) sits close to body text (`dark-0`, 9.37:1) because `dark-2` fails at 3.53:1; contrast wins over hierarchy there.
+- `app/globals.css`: controls are at least 24px on a mouse and 44px under `pointer: coarse` (Monitors use phones), including menu entries, switch rows, the segmented control and checkbox labels. Text fields are 16px there, because iOS Safari zooms the page in when a focused field has smaller text. Pick a Mantine size; do not shrink a control with inline styles.
+
+### Console shell
+
+Signed-in pages start with `ConsoleHeader` (`src/components/console-header.tsx`): logo, one `h1`, then the page's `links` to the other Console pages, Sign out and the theme choice. From Mantine's `sm` breakpoint (768px) up those sit in a row beside the title. Below it they are behind one Menu button: the row is wider than a phone, and a page wider than the screen pushes every dialog off it. Both versions are in the markup and CSS shows one of them (`visibleFrom`, `hiddenFrom`), so the server and the browser render the same thing. The logo is `next/image`; Mantine's `Image` is `width: 100%` in CSS, which beats its width prop inside a flex row. Section headings are `h2`.
+
+The Live Board's health icon (`src/components/board-status-icon.tsx`) comes from `boardStatus` in `src/server/domain/live-board.ts`: green check = fresh beat, no outage, last refresh good; yellow triangle = beat later than 60 s with no outage open yet, or never seen; red cross = an outage is open (Degraded Mode) or the last refresh failed. A stale board is red, not grey as `SPEC.md` Reliability 7 words it, because the Console shows only green, yellow and red.
+
+### Phones (below 768px)
+
+A table cannot fit a phone, so each row of a list is drawn as a block of label-and-value lines (`app/globals.css`, the `.waycheck-rows` rules). From 768px up the same markup is an ordinary table. Every Console list follows this:
+
+- Put `className="waycheck-rows"` on the `Table.ScrollContainer`.
+- Give each cell `data-label` with its column heading's text. A first cell without one is the block's heading; a cell that holds only buttons that name themselves gets none.
+- A labelled cell has exactly one child (one run of text or one element): it is a two-column grid, label then value, and a second child would start a new line under the label.
+
+A form whose controls sit in a row uses `Flex` with `direction={{ base: 'column', sm: 'row' }}` and `align={{ base: 'stretch', sm: 'flex-end' }}`, so the controls are full width on a phone. The sign-in and enrolment cards use `p={{ base: 'md', sm: 'xl' }}`.
+
+The tables of the dev console under `app/dev/` stay tables: it answers only on this machine.
+
+### Hydration
+
+Two things can make React report "a tree hydrated but some attributes didn't match" on every load. The theme toggle used to: Mantine reads the saved scheme from localStorage during the first browser render, the server cannot, so anyone who picked light or dark mismatched. `ThemeToggle` now shows "System" until mounted. Second, a browser extension can inject its own `<script>` into `<head>` ahead of `ColorSchemeScript`; the `suppressHydrationWarning` on that element silences the warning for that one node.
+
 ## Theme toggle
 
-Planned with the console; nothing of it exists yet. Copy `src/components/theme-toggle.tsx` from iCTRL: a `SegmentedControl` with light, auto and dark, using `useMantineColorScheme`. Mantine persists the choice in the browser. Place it in the console header. `ColorSchemeScript` prevents a flash on load.
+Built: `src/components/theme-toggle.tsx`, a light / system / dark segmented control using `useMantineColorScheme`, placed by `ConsoleHeader` and on the sign-in page. Mantine persists the choice in the browser. `ColorSchemeScript` prevents a flash on load.
 
 ## Footer and bug report
 
@@ -85,12 +115,14 @@ for Better Auth and the role model rather than being served first.
 | Screen | Roles | Purpose |
 |---|---|---|
 | Sign-in | all | email magic link |
-| Live Board | Admin, Monitor | Journeys underway, next Check-in, flags, health banner, refreshes every 15 s |
+| Live Board | Admin, Monitor, Approver | Journeys underway, Risk Score (green 0–3, yellow 4–5, red 6–16) with a per-Traveller risk evaluation dialog, Watchdog countdown at the Settings interval, next Check-in, flags; data reloads every 15 s. The refresh button reloads the list and asks the Watchdog to check now, so the countdown restarts because a check happened; a Watchdog that does not answer in 10 s gets a yellow notice. The countdown and the age of the data come from the server's numbers and elapsed time, so a background tab does not freeze them; the board reloads when the tab is shown again, turns stale when a request fails or hangs, and shows "Signed out" with a sign-in link when the session ends. Every Console header has a Sign out button |
 | Flagged Check-ins | Monitor | list; closing one requires a written description |
 | Journey detail | Admin, Monitor, Approver | timeline of messages and states |
 | Approvals | Approver | pending Journeys, Approve or Deny |
 | Reports | Admin, Monitor, Approver | period picker, on-screen table, CSV download |
-| Settings | Admin | people and roles, Fallback lists, thresholds, timings, credentials |
+| Settings | Admin | Twilio credentials, Resend email, outside-service keys (Google Maps, road conditions), Monitor and Approver lists (top person is the Monitor/Approver; reorder and remove only, people join by invitation), Watchdog interval (platform operator only) |
+| Travellers | Admin, Monitor, Approver | Admin: send an invitation as a Traveller, Monitor or Approver by number or email, review what people sent and approve or reject it, cancel or resend an invitation, edit or remove a Traveller. Monitor and Approver: a read-only list of name, phone and emergency contact (`/console/travellers`) |
+| Enrol | anyone with the link | the invited person's own form: details and consent, plus an emergency contact for a Traveller or the role's duties and a required acceptance for a Monitor or Approver (`/enrol/[token]`, no sign-in) |
 
 ## Rules
 

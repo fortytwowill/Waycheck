@@ -20,9 +20,9 @@ import { LogMailer } from '../src/server/mail/log-mailer';
  * inbound text to `handleInbound` exactly as the real webhook will, so the whole
  * Journey loop can be driven by hand before any real number exists.
  *
- *   pnpm sim --from +14035550101 --body START
+ *   bun run sim --from +14035550101 --body START
  *
- * The replies are queued, not sent: `pnpm worker` sends them through
+ * The replies are queued, not sent: `bun run worker` sends them through
  * FakeGateway and prints each one. Run both.
  */
 
@@ -46,7 +46,7 @@ function readArgs(): z.infer<typeof argsSchema> {
   const parsed = argsSchema.safeParse(values);
   if (!parsed.success) {
     const problems = parsed.error.issues.map((issue) => issue.message).join('; ');
-    throw new Error(`pnpm sim: ${problems}`);
+    throw new Error(`bun run sim: ${problems}`);
   }
   return parsed.data;
 }
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     const to = args.to ?? (await soleCompanySmsNumber(db));
     const from = parsePhone(args.from);
     if (!from.ok) {
-      throw new Error(`pnpm sim: --from is not a usable number (${from.error.code})`);
+      throw new Error(`bun run sim: --from is not a usable number (${from.error.code})`);
     }
 
     // A synthetic SID stands in for Twilio's. Re-running with the same --sid
@@ -100,7 +100,7 @@ async function soleCompanySmsNumber(db: ReturnType<typeof getDb>['db']): Promise
   const only = rows[0];
   if (rows.length !== 1 || !only) {
     throw new Error(
-      `pnpm sim: found ${rows.length} Companies, so --to is required. Run pnpm seed first.`,
+      `bun run sim: found ${rows.length} Companies, so --to is required. Run bun run seed first.`,
     );
   }
   return only.smsNumber;
@@ -126,7 +126,7 @@ async function printQueuedReplies(
   for (const row of fresh) {
     console.log(`queued [${row.purpose}] ${row.body}`);
   }
-  console.log('Run pnpm worker to send them.');
+  console.log('Run bun run worker to send them.');
 }
 
 await main();

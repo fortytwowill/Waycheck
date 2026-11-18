@@ -162,7 +162,7 @@ export function SimulateForm({ people }: { people: readonly DevPerson[] }) {
   if (people.length === 0) {
     return (
       <Alert color="yellow" title="Nobody is enrolled">
-        Run <Code>pnpm seed</Code> to create the Company, the Monitor and the Traveller.
+        Run <Code>bun run seed</Code> to create the Company, the Monitor and the Traveller.
       </Alert>
     );
   }

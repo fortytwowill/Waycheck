@@ -1,0 +1,173 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { sealCredential } from '@/server/crypto/credentials';
+import { upsertCredentialFields } from '@/server/db/repo/credential';
+import { findSourceCheck } from '@/server/db/repo/source-check';
+import { journey, type Journey } from '@/server/db/schema';
+import { SourceCheckResultSchema } from '@/server/domain/source-check';
+import { runSourceCheck } from '@/server/jobs/handlers/source-check';
+
+import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } from './support/harness';
+
+/**
+ * card:
+ *   protects: the `sources.check` job (`docs/adr/0011`). A declared Journey is
+ *     checked against geocoding, current weather, daylight, the driving route
+ *     and the Company's road feeds, and what they said is stored for audit
+ *     without any key or URL in it
+ *   fails_when: a source's answer is lost or stored under the wrong place, a
+ *     road event off the Route is kept, a saved key appears in the stored
+ *     result, a Company with no key makes an outside call, or a Journey that
+ *     does not exist is checked
+ *   no_claim: every outside service is a stub shaped from its public
+ *     documentation; says nothing about whether the real services answer so
+ */
+
+const START = new Date('2026-07-15T19:00:00.000Z');
+const GOOGLE_KEY = 'test-google-key';
+const ALBERTA_KEY = 'test-alberta-key';
+
+let harness: Harness;
+let fixture: Fixture;
+let calls: string[];
+
+beforeEach(async () => {
+  harness = createHarness(START, { WAYCHECK_CREDENTIALS_KEY: 'test-credentials-key-0123456789abcdef' });
+  await truncateAll(harness.db);
+  fixture = await seedFixture(harness.db);
+  calls = [];
+});
+
+async function readyJourney(): Promise<Journey> {
+  const [row] = await harness.db
+    .insert(journey)
+    .values({
+      companyId: fixture.company.id,
+      travellerId: fixture.traveller.id,
+      monitorId: fixture.monitor.id,
+      state: 'ready',
+      startPoint: 'Calgary',
+      destination: 'Banff',
+      plannedDeparture: new Date('2026-07-15T20:30:00.000Z'),
+      expectedArrival: new Date('2026-07-16T00:00:00.000Z'),
+      handsFree: true,
+    })
+    .returning();
+  if (!row) throw new Error('fixture: the Journey insert returned no row');
+  return row;
+}
+
+async function saveKeys(): Promise<void> {
+  await upsertCredentialFields(
+    harness.db,
+    fixture.company.id,
+    {
+      googleMapsKeyEncrypted: sealCredential(harness.config, GOOGLE_KEY),
+      roadAlbertaKeyEncrypted: sealCredential(harness.config, ALBERTA_KEY),
+      updatedBy: 'test',
+    },
+    START,
+  );
+}
+
+const PLACES: Record<string, { address: string; lat: number; lng: number }> = {
+  Calgary: { address: 'Calgary, AB, Canada', lat: 51.0447, lng: -114.0719 },
+  Banff: { address: 'Banff, AB, Canada', lat: 51.1784, lng: -115.5708 },
+};
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200 });
+}
+
+/** Answers each outside host with the shape its documentation shows. */
+const stub: typeof fetch = (input) => {
+  const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+  calls.push(url.host);
+
+  switch (url.host) {
+    case 'maps.googleapis.com': {
+      const place = PLACES[url.searchParams.get('address') ?? ''];
+      return Promise.resolve(
+        json({
+          status: 'OK',
+          results: [
+            {
+              formatted_address: place?.address,
+              geometry: { location: { lat: place?.lat, lng: place?.lng } },
+            },
+          ],
+        }),
+      );
+    }
+    case 'weather.googleapis.com':
+      return Promise.resolve(
+        json({
+          weatherCondition: { type: 'LIGHT_SNOW', description: { text: 'Light snow' } },
+          temperature: { degrees: -3.4, unit: 'CELSIUS' },
+        }),
+      );
+    case 'routes.googleapis.com':
+      return Promise.resolve(json({ routes: [{ duration: '5100s', distanceMeters: 127000 }] }));
+    case 'api.sunrise-sunset.org':
+      return Promise.resolve(
+        json({
+          status: 'OK',
+          results: { sunrise: '2026-07-15T11:30:00+00:00', sunset: '2026-07-16T04:00:00+00:00' },
+        }),
+      );
+    case '511.alberta.ca':
+      return Promise.resolve(
+        json([
+          { RoadwayName: 'Hwy 1', Description: 'Collision near Canmore', Latitude: 51.0891, Longitude: -115.3441 },
+          { RoadwayName: 'Hwy 2', Description: 'Construction at Red Deer', Latitude: 52.2681, Longitude: -113.8112 },
+        ]),
+      );
+    default:
+      return Promise.reject(new Error(`unexpected host ${url.host}`));
+  }
+};
+
+describe('a declared Journey is checked against the outside sources', () => {
+  it('stores what each source said, keeping only the road events on the Route', async () => {
+    await saveKeys();
+    const declared = await readyJourney();
+
+    await runSourceCheck(harness.deps, { journeyId: declared.id }, stub);
+
+    const stored = await findSourceCheck(harness.db, declared.id);
+    expect(stored?.checkedAt).toEqual(START);
+    const result = SourceCheckResultSchema.parse(stored?.result);
+
+    expect(result.places.start.address).toBe('Calgary, AB, Canada');
+    expect(result.places.destination.address).toBe('Banff, AB, Canada');
+    expect(result.weather.start.condition).toBe('snow');
+    expect(result.weather.start.temperatureC).toBe(-3.4);
+    expect(result.route.durationSec).toBe(5100);
+    expect(result.daylight.start.sunrise).toBeDefined();
+    expect(result.roads.events).toHaveLength(1);
+    expect(result.roads.events[0]).toMatchObject({ source: 'road_alberta', road: 'Hwy 1' });
+
+    const raw = JSON.stringify(stored?.result);
+    expect(raw).not.toContain(GOOGLE_KEY);
+    expect(raw).not.toContain(ALBERTA_KEY);
+    expect(raw).not.toContain('key=');
+  });
+
+  it('checks a Company with no saved key without calling anyone', async () => {
+    const declared = await readyJourney();
+
+    await runSourceCheck(harness.deps, { journeyId: declared.id }, stub);
+
+    const result = SourceCheckResultSchema.parse((await findSourceCheck(harness.db, declared.id))?.result);
+    expect(result.places.start.detail).toBe('No Google Maps key is saved.');
+    expect(result.places.destination.detail).toBe('No Google Maps key is saved.');
+    expect(result.roads.feeds).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses to check a Journey that does not exist', async () => {
+    await expect(
+      runSourceCheck(harness.deps, { journeyId: '00000000-0000-4000-8000-000000000000' }, stub),
+    ).rejects.toThrow('does not exist');
+  });
+});

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkInDueTimes } from '@/server/domain/schedule';
+import {
+  addedCheckInTimes,
+  arrivalRoundKey,
+  checkInDueTimes,
+  dueArrival,
+} from '@/server/domain/schedule';
 
 const START = new Date('2026-07-15T20:30:00.000Z');
 
@@ -81,4 +86,60 @@ describe('checkInDueTimes', () => {
     expect(due).toHaveLength(1);
     expect(due[0]!.getTime() % 60_000).toBe(0);
   });
+});
+
+describe('dueArrival', () => {
+  const base = {
+    id: 'j1',
+    startedAt: START,
+    plannedDeparture: new Date(START.getTime() - 30 * 60_000),
+    expectedArrival: new Date(START.getTime() + 150 * 60_000),
+    arrivalExtendedTo: null,
+  };
+
+  // protects: the Monitor alert and arrival prompt wait for the extended time, not the declared one
+  // fails_when: an Arrival Extension is ignored, or a late start is measured from the declared arrival
+  // no_claim: does not cover the schedule of Check-ins
+  it('returns the extension when set, otherwise start plus the declared duration', () => {
+    const extended = new Date(START.getTime() + 400 * 60_000);
+    expect(dueArrival({ ...base, arrivalExtendedTo: extended })).toEqual(extended);
+    expect(dueArrival(base).toISOString()).toBe(at(180));
+  });
+
+  // protects: invariant 1, a half-written underway Journey is a loud bug, not a silent wrong time
+  // fails_when: a missing field yields an Invalid Date
+  // no_claim: does not say how the job reports the error
+  it('throws for an underway Journey missing its times', () => {
+    expect(() => dueArrival({ ...base, startedAt: null })).toThrow(/j1/);
+  });
+});
+
+describe('arrivalRoundKey', () => {
+  // protects: round 0 keeps every key written before extensions existed; later rounds never collide
+  // fails_when: round 0 gains a suffix (existing rows stop deduping) or two rounds share a key
+  // no_claim: does not cover the Fallback marker parsing in delivery.ts
+  it('leaves round 0 alone and marks later rounds', () => {
+    expect(arrivalRoundKey('arrival_prompt', 'j1', 0)).toBe('arrival_prompt:j1');
+    expect(arrivalRoundKey('arrival_prompt', 'j1', 2)).toBe('arrival_prompt:j1:x2');
+  });
+});
+
+describe('addedCheckInTimes', () => {
+  const min = (m: number): Date => new Date(START.getTime() + m * 60_000);
+  const offsetsOf = (dates: readonly Date[]): number[] =>
+    dates.map((d) => (d.getTime() - START.getTime()) / 60_000);
+
+  // protects: an extension adds only Check-ins still ahead, never repeating one already scheduled
+  // fails_when: the old schedule is re-added, or a time in the past is scheduled
+  // no_claim: does not say how rows are numbered
+  it.each([
+    [180, 90, 300, 120, [180, 240]],
+    [90, 100, 180, 45, [120]],
+    [180, 185, 200, 120, []],
+  ])(
+    'a %i minute Journey extended at +%i min to +%i min adds %j',
+    (_original, extendedAt, newArrival, lastDue, expected) => {
+      expect(offsetsOf(addedCheckInTimes(START, min(newArrival), min(lastDue), min(extendedAt)))).toEqual(expected);
+    },
+  );
 });

@@ -1,5 +1,7 @@
 import { DEPARTURE_PAST_TOLERANCE_MIN, MAX_JOURNEY_HOURS } from '../config';
 import { err, ok, type Result } from './result';
+import { MS_PER_HOUR, MS_PER_MINUTE } from '../clock';
+import { zoneOffsetMs } from './tz';
 
 /**
  * A Traveller answers in Company local time; everything stored is an instant.
@@ -37,9 +39,6 @@ interface WallTime {
   readonly hour: number;
   readonly minute: number;
 }
-
-const MS_PER_MINUTE = 60_000;
-const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 
 const WITH_MERIDIEM = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/;
 const WITH_COLON = /^(\d{1,2}):(\d{2})$/;
@@ -80,30 +79,6 @@ function readWallTime(input: string): Result<WallTime, TimeError> {
   }
 
   return err({ code: 'unparseable' });
-}
-
-/**
- * How far the zone is from UTC at a given instant, in milliseconds. Positive
- * east of Greenwich.
- */
-function zoneOffsetMs(instantMs: number, zone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instantMs));
-
-  const field = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
-  // en-US with hour12:false reports midnight as 24 in some ICU versions.
-  const hour = field('hour') === 24 ? 0 : field('hour');
-
-  const asIfUtc = Date.UTC(field('year'), field('month') - 1, field('day'), hour, field('minute'), field('second'));
-  return asIfUtc - instantMs;
 }
 
 /** The calendar date showing on a wall clock in `zone` at `instant`. */
@@ -182,4 +157,24 @@ export function parseTime(input: string, opts: ParseTimeOptions): Result<Date, T
   }
 
   return ok(instant);
+}
+
+/** Local midnight of a `YYYY-MM-DD` calendar date in `zone`. */
+export function localDayStart(date: string, zone: string): Date {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  return wallTimeToInstant({ year, month, day }, { hour: 0, minute: 0 }, zone);
+}
+
+/** The `YYYY-MM-DD` calendar date showing on a wall clock in `zone` at `instant`. */
+export function formatLocalDate(instant: Date, zone: string): string {
+  const { year, month, day } = localDate(instant, zone);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * The instant whose UTC reading equals the wall clock in `zone` at `instant`.
+ * A spreadsheet date cell has no zone, so it must hold the local wall clock.
+ */
+export function wallClockAsUtc(instant: Date, zone: string): Date {
+  return new Date(instant.getTime() + zoneOffsetMs(instant.getTime(), zone));
 }

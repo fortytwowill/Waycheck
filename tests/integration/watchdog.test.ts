@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { recoverStrandedClaims } from '@/server/db/repo/message-log';
-import { recordBeat, WORKER_PROCESS } from '@/server/db/repo/watchdog';
+import { readBeat, recordBeat, WATCHDOG_PROCESS, WORKER_PROCESS } from '@/server/db/repo/watchdog';
 import { journey, messageLog, outage, type Journey, type MessageLog } from '@/server/db/schema';
 import {
   degradedModeMonitor,
@@ -155,6 +155,22 @@ describe('a healthy system', () => {
 
     expect(verdict.healthy).toBe(false);
     expect(verdict.reasons).toEqual(['worker_heartbeat_missing']);
+  });
+});
+
+// protects: the Live Board can count down to the next check because each cycle records when it ran
+// fails_when: a cycle leaves no record, records another time than the clock's, or records nothing when the worker is dead
+// no_claim: does not prove the board shows it; that is tests/integration/live-board.test.ts
+describe('the Watchdog recording its own check', () => {
+  it('writes the clock reading after a healthy cycle and after an unhealthy one', async () => {
+    await beatSecondsAgo(10);
+    await runWatchdogCycle(deps);
+    expect(await readBeat(harness.db, WATCHDOG_PROCESS)).toEqual(harness.clock.now());
+
+    harness.clock.advanceMinutes(5);
+    const verdict = await runWatchdogCycle(deps);
+    expect(verdict.healthy).toBe(false);
+    expect(await readBeat(harness.db, WATCHDOG_PROCESS)).toEqual(harness.clock.now());
   });
 });
 

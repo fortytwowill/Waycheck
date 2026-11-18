@@ -74,7 +74,7 @@ afterEach(async () => {
   await boss.stop();
 });
 
-/** One inbound text, routed exactly as `pnpm sim` and the Twilio webhook will. */
+/** One inbound text, routed exactly as `bun run sim` and the Twilio webhook will. */
 async function text(body: string): Promise<void> {
   sid += 1;
   const deps: Deps = { ...harness.deps, enqueue: boss.enqueue };
@@ -115,8 +115,8 @@ async function checkIns(): Promise<readonly CheckIn[]> {
 
 describe('a whole Journey, through pg-boss and the real handlers', () => {
   it('runs from JOURNEY to ARRIVED, telling the Monitor once about the one missed Check-in', async () => {
-    // 1. The declaration: five questions, five answers, one summary.
-    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', '17:30', 'YES']) {
+    // 1. The declaration: twelve questions, twelve answers, one summary.
+    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', '17:30', '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
       harness.clock.advanceSeconds(30);
       await text(body);
       await deliver();
@@ -194,11 +194,7 @@ describe('a whole Journey, through pg-boss and the real handlers', () => {
 
     // Every text, in the order the Traveller and the Monitor saw it.
     expect(await purposesSent()).toEqual([
-      'declaration_question',
-      'declaration_question',
-      'declaration_question',
-      'declaration_question',
-      'declaration_question',
+      ...Array<string>(12).fill('declaration_question'),
       'declaration_summary',
       'start_confirmation',
       'checkin_prompt',
@@ -207,6 +203,8 @@ describe('a whole Journey, through pg-boss and the real handlers', () => {
       'monitor_alert_missed_checkin',
       'arrival_prompt',
       'arrival_thanks',
+      // The Traveller closing the Journey by text also tells their Monitor.
+      'monitor_arrival_notice',
     ]);
 
     // Invariant 1: nothing was left queued, and nothing failed.
@@ -223,10 +221,13 @@ describe('a whole Journey, through pg-boss and the real handlers', () => {
       harness.gateway.calls.length,
     );
 
-    // The Monitor was told once, about the Check-in that went unanswered.
-    const alerts = rows.filter((row) => row.personId === fixture.monitor.id);
+    // The Monitor was alerted once, about the Check-in that went unanswered, and
+    // then told once, as information, that the Traveller arrived.
+    const toMonitor = rows.filter((row) => row.personId === fixture.monitor.id);
+    const alerts = toMonitor.filter((row) => row.purpose.startsWith('monitor_alert_'));
     expect(alerts).toHaveLength(1);
     expect(alerts[0]?.body).toContain(fixture.traveller.name);
+    expect(toMonitor.filter((row) => row.purpose === 'monitor_arrival_notice')).toHaveLength(1);
 
     // The timers still armed from earlier steps (an idle timer per declaring
     // text, the ready expiry) run against a Journey that has moved on. Every one

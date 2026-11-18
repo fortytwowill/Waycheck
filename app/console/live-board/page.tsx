@@ -1,13 +1,10 @@
-import { redirect } from 'next/navigation';
-import { headers } from 'next/headers';
 import type { Metadata } from 'next';
 
 import { Alert, Container } from '@mantine/core';
 
-import { systemClock } from '@/server/clock';
-import { getConfig } from '@/server/config';
-import { resolveBoardAccess, sessionTokenFromCookieHeader } from '@/server/console/access';
-import { getDb } from '@/server/db/client';
+import { canActOnJourneys, isAdmin } from '@/server/console/access';
+import { findCompanyById } from '@/server/db/repo/person';
+import { consolePageAccess } from '../page-access';
 import { LiveBoardView } from './LiveBoardView';
 
 /**
@@ -19,29 +16,38 @@ import { LiveBoardView } from './LiveBoardView';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Live Board · Waycheck' };
+export const metadata: Metadata = { title: 'Live Board' };
 
 export default async function LiveBoardPage() {
-  const { db } = getDb(getConfig().databaseUrl);
-  // The same parser the API route uses, so page and API can never disagree
-  // about what counts as a session.
-  const header = await headers();
-  const token = sessionTokenFromCookieHeader(header.get('cookie'));
-  const access = await resolveBoardAccess(db, token, systemClock.now());
+  const { db, access } = await consolePageAccess();
 
   if (!access.allowed) {
-    if (access.reason === 'no_session' || access.reason === 'expired') {
-      redirect('/sign-in');
-    }
     return (
       <Container size="sm" py="xl">
         <Alert color="red" title="Not allowed">
-          The Live Board is for Monitors and Admins of their Company. This
+          The Live Board is for Monitors, Approvers and Admins of their Company. This
           account ({access.reason.replace('_', ' ')}) cannot open it.
         </Alert>
       </Container>
     );
   }
 
-  return <LiveBoardView canManage={access.role === 'owner' || access.role === 'admin'} />;
+  const company = await findCompanyById(db, access.companyId);
+  if (!company) {
+    return (
+      <Container size="sm" py="xl">
+        <Alert color="red" title="Not allowed">
+          The Company for this account could not be found.
+        </Alert>
+      </Container>
+    );
+  }
+
+  return (
+    <LiveBoardView
+      canManage={isAdmin(access.role)}
+      canAct={canActOnJourneys(access.role)}
+      timeZone={company.timeZone}
+    />
+  );
 }

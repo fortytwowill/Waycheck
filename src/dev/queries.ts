@@ -197,7 +197,7 @@ export async function queuedJobs(exec: Executor, limit = JOB_ROW_LIMIT): Promise
     return {
       unavailable:
         error instanceof Error
-          ? `${error.message}. The pgboss schema is created the first time pnpm worker runs.`
+          ? `${error.message}. The pgboss schema is created the first time bun run worker runs.`
           : 'The pgboss schema could not be read.',
     };
   }

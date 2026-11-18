@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  contactWelcomeText,
+  enrolmentInvitationText,
+  travellerWelcomeEmail,
+  travellerWelcomeText,
   arrivalPrompt,
   arrivalThanks,
   checkInNoneDue,
   checkInPrompt,
   checkInReprompt,
   monitorWillCall,
+  approvalRequest,
+  monitorAlertExtensionDenied,
   declarationBlocked,
   declarationHint,
   declarationQuestion,
@@ -128,6 +134,15 @@ describe('declaration copy', () => {
     );
     expect(declarationQuestion('arrival')).toBe(
       'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
+    );
+    expect(declarationQuestion('weather')).toBe(
+      'How is the weather along your route, at its worst? Check the forecast if you can. Reply with a number: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other (reply 7 and a few words).',
+    );
+    expect(declarationQuestion('road_conditions')).toBe(
+      'How are the roads along your route, at their worst? Check 511 or DriveBC if you can. Reply with a number: 1 dry, 2 wet, 3 snow or slush, 4 icy, 5 closure or construction, 6 other (reply 6 and a few words).',
+    );
+    expect(declarationQuestion('night_travel')).toBe(
+      "Will any part of your Journey be in the dark, before sunrise or after sunset? Check today's sunrise and sunset if you are not sure. Reply YES, NO or UNSURE.",
     );
     expect(declarationQuestion('hands_free')).toBe(
       'Will you use a hands-free (Bluetooth) device while driving? Reply YES or NO.',
@@ -257,5 +272,83 @@ describe('Canadian English', () => {
     for (const american of ['color', 'favor', 'center', 'traveler', 'canceled', 'practice d']) {
       expect(bodies.toLowerCase()).not.toContain(american);
     }
+  });
+});
+
+describe('approval texts', () => {
+  const zone = 'America/Edmonton';
+  const newArrival = new Date('2026-07-15T22:30:00.000Z'); // 16:30 MDT
+
+  // protects: an Approver's text stays short however long the Monitor's reason is
+  // fails_when: the reason is sent whole, or cut without an ellipsis
+  // no_claim: does not cover the rest of the wording
+  it('cuts a long reason to the limit with an ellipsis', () => {
+    const body = approvalRequest({
+      requesterName: 'Morgan',
+      travellerName: 'Taylor',
+      destination: 'Red Deer',
+      newArrival,
+      riskScore: 6,
+      threshold: 5,
+      reason: 'x'.repeat(300),
+      zone,
+    });
+    expect(body).toContain(`Reason: ${'x'.repeat(99)}…. Reply YES`);
+    expect(body).toContain('until 16:30');
+  });
+
+  // protects: the Monitor is told why an extension was refused, in words that match the cause
+  // fails_when: two causes share wording, or a cause loses the call-to-action phone number
+  // no_claim: does not cover who receives the alert
+  it('words each denial cause differently and always asks for a call', () => {
+    const base = {
+      approverName: 'Alex',
+      travellerName: 'Taylor',
+      travellerPhone: '+14035550101',
+      newArrival,
+      zone,
+    };
+    const bodies = (['approver_no', 'timeout', 'no_approver'] as const).map((cause) =>
+      monitorAlertExtensionDenied({ ...base, cause }),
+    );
+    expect(new Set(bodies).size).toBe(3);
+    expect(bodies[0]).toContain('Alex did not approve');
+    expect(bodies[1]).toContain('no Approver answered');
+    expect(bodies[2]).toContain('no Approver is set up');
+    for (const b of bodies) expect(b).toContain('Please call +14035550101.');
+  });
+});
+
+describe('enrolment copy', () => {
+  // protects: the link and the first instructions a Traveller gets before they have ever used Waycheck
+  // fails_when: the invitation drops the link or its lifetime, or the welcome drops the number to text or a command they need
+  // no_claim: does not check SMS segment length
+  it('puts the link and its lifetime in the invitation', () => {
+    const text = enrolmentInvitationText({ companyName: 'Test Co', url: 'https://w.example/enrol/abc', role: 'traveller' });
+    expect(text).toContain('https://w.example/enrol/abc');
+    expect(text).toContain('7 days');
+  });
+
+  it('names the role in a Monitor invitation', () => {
+    const text = enrolmentInvitationText({ companyName: 'Test Co', url: 'https://w.example/enrol/abc', role: 'monitor' });
+    expect(text).toContain('be a Monitor');
+    expect(text).toContain('https://w.example/enrol/abc');
+  });
+
+  it('tells a new Approver to reply YES or NO and where to sign in', () => {
+    const text = contactWelcomeText({
+      personName: 'Avery',
+      companyName: 'Test Co',
+      role: 'approver',
+      signInUrl: 'https://w.example/sign-in',
+    });
+    expect(text).toContain('reply YES or NO');
+    expect(text).toContain('https://w.example/sign-in');
+  });
+
+  it('tells an approved Traveller which number to text and how to cancel', () => {
+    const input = { travellerName: 'Riley', companyName: 'Test Co', smsNumber: '+14035550100' };
+    expect(travellerWelcomeText(input)).toContain('JOURNEY to +14035550100');
+    expect(travellerWelcomeEmail(input).text).toContain('CANCEL');
   });
 });

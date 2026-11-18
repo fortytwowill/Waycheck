@@ -9,6 +9,16 @@ export interface Clock {
   now(): Date;
 }
 
+export const MS_PER_SECOND = 1_000;
+export const MS_PER_MINUTE = 60 * MS_PER_SECOND;
+export const MS_PER_HOUR = 60 * MS_PER_MINUTE;
+export const MS_PER_DAY = 24 * MS_PER_HOUR;
+
+/** The instant `minutes` after `instant`; negative minutes go back. */
+export function addMinutes(instant: Date, minutes: number): Date {
+  return new Date(instant.getTime() + minutes * MS_PER_MINUTE);
+}
+
 /** The real clock. Used by the web process, the worker and the seed script. */
 export const systemClock: Clock = {
   now: () => new Date(),
@@ -31,12 +41,12 @@ export class FixedClock implements Clock {
 
   /** Moves the clock forward. Minutes may be fractional. */
   advanceMinutes(minutes: number): void {
-    this.#currentMs += Math.round(minutes * 60_000);
+    this.#currentMs += Math.round(minutes * MS_PER_MINUTE);
   }
 
   /** Moves the clock forward by whole seconds. */
   advanceSeconds(seconds: number): void {
-    this.#currentMs += Math.round(seconds * 1_000);
+    this.#currentMs += Math.round(seconds * MS_PER_SECOND);
   }
 
   /** Places the clock at an absolute instant. */

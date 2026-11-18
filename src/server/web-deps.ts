@@ -1,11 +1,8 @@
-import { systemClock } from './clock';
-import { getConfig } from './config';
-import { getDb } from './db/client';
 import type { Deps } from './deps';
 import { FakeGateway } from './gateway/fake-gateway';
 import { createMailer } from './mail/create-mailer';
 import { startBoss, type BossHandle } from './jobs/boss';
-import { createLogger, type Logger } from './log';
+import { webContext } from './web-context';
 
 /**
  * The `Deps` the web process hands to `handleInbound` when a real inbound text
@@ -23,37 +20,22 @@ import { createLogger, type Logger } from './log';
 
 const globalForWeb = globalThis as typeof globalThis & {
   __waycheckWebBoss?: Promise<BossHandle>;
-  __waycheckWebLog?: Logger;
 };
 
-function webLogger(): Logger {
-  globalForWeb.__waycheckWebLog ??= createLogger(
-    { level: getConfig().logLevel, now: () => systemClock.now() },
-    { process: 'web' },
-  );
-  return globalForWeb.__waycheckWebLog;
-}
-
 function webBoss(): Promise<BossHandle> {
-  globalForWeb.__waycheckWebBoss ??= startBoss({
-    connectionString: getConfig().databaseUrl,
-    log: webLogger(),
-  });
+  const { config, log } = webContext();
+  globalForWeb.__waycheckWebBoss ??= startBoss({ connectionString: config.databaseUrl, log });
   return globalForWeb.__waycheckWebBoss;
 }
 
 export async function webDeps(): Promise<Deps> {
-  const config = getConfig();
-  const log = webLogger();
+  const context = webContext();
   const boss = await webBoss();
 
   return {
-    db: getDb(config.databaseUrl).db,
-    clock: systemClock,
-    log,
-    gateway: new FakeGateway({ log }),
-    mailer: createMailer(config, log),
-    config,
+    ...context,
+    gateway: new FakeGateway({ log: context.log }),
+    mailer: createMailer(context.config, context.log),
     enqueue: boss.enqueue,
   };
 }

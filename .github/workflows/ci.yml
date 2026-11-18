@@ -46,32 +46,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
+      # Node stays for one step: vitest's v8 coverage provider needs the V8 engine.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - run: bun install --frozen-lockfile
 
       # The tests do not create the schema, so the migrations run first.
-      - run: pnpm db:migrate
+      - run: bun run db:migrate
 
-      - run: pnpm typecheck
+      - run: bun run typecheck
 
-      - run: pnpm lint
+      - run: bun run lint
 
-      - run: pnpm test
+      - run: bun run test
 
       # The 80% floor on src/server/domain from docs/BUILD-PLAN.md. vitest exits
       # non-zero when the threshold is missed, so this is the gate, not a report.
-      - run: pnpm exec vitest run --coverage
+      - run: bunx vitest run --coverage
 
       # None of the gates above compile the Next.js app, so a broken route
       # export or server and client boundary would reach main unnoticed. Built
       # with NODE_ENV=production, which is also what proves invariant 9: startup
       # refuses production with the development tools enabled.
-      - run: pnpm build
+      - run: bun run build
         env:
           NODE_ENV: production

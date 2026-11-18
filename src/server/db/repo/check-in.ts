@@ -1,19 +1,8 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
 
 import { assertCheckInTransition } from '../../domain/transitions';
 import type { Executor } from '../client';
-import {
-  checkIn,
-  company,
-  journey,
-  person,
-  type CheckIn,
-  type CheckInState,
-  type Company,
-  type Journey,
-  type Person,
-} from '../schema';
+import { checkIn, type CheckIn, type CheckInState } from '../schema';
 
 /**
  * Queries against `check_in`, plus the one function allowed to write
@@ -153,6 +142,10 @@ export async function createScheduled(
   journeyId: string,
   dueTimes: readonly Date[],
   now: Date,
+  options: { readonly firstSeq: number; readonly total: number } = {
+    firstSeq: 1,
+    total: dueTimes.length,
+  },
 ): Promise<readonly CheckIn[]> {
   if (dueTimes.length === 0) return [];
 
@@ -161,8 +154,8 @@ export async function createScheduled(
     .values(
       dueTimes.map((dueAt, index) => ({
         journeyId,
-        seq: index + 1,
-        total: dueTimes.length,
+        seq: options.firstSeq + index,
+        total: options.total,
         dueAt,
         state: 'scheduled' as const,
         createdAt: now,
@@ -170,6 +163,21 @@ export async function createScheduled(
       })),
     )
     .returning();
+}
+
+/** Every Check-in of a Journey, in sequence. */
+export async function findByJourney(exec: Executor, journeyId: string): Promise<readonly CheckIn[]> {
+  return exec.select().from(checkIn).where(eq(checkIn.journeyId, journeyId)).orderBy(asc(checkIn.seq));
+}
+
+/** Rewrites `total` on every Check-in of a Journey, after an Arrival Extension added more. */
+export async function setTotal(
+  exec: Executor,
+  journeyId: string,
+  total: number,
+  now: Date,
+): Promise<void> {
+  await exec.update(checkIn).set({ total, updatedAt: now }).where(eq(checkIn.journeyId, journeyId));
 }
 
 /** Columns a transition may set. `state` is not among them: that is the `to` argument. */
@@ -204,40 +212,5 @@ export async function transitionCheckIn(
     .returning();
 
   if (!row) throw new StaleCheckInError(current.id, current.state);
-  return row;
-}
-
-const travellerPerson = alias(person, 'traveller');
-const monitorPerson = alias(person, 'monitor');
-
-/**
- * Everyone and everything a Check-in or Arrival message needs: the Journey, its
- * Company (for the time zone the texts are written in), the Traveller the prompt
- * goes to and the Monitor the alert goes to.
- *
- * One query rather than four, because every one of the four timer jobs needs the
- * same shape. It lives here, beside the Check-in queries, only because this
- * agent owns this file: `findById` for a Person and a Company belongs in
- * `repo/person.ts`, and this function should move there once that file is free.
- */
-export interface JourneyParties {
-  readonly journey: Journey;
-  readonly company: Company;
-  readonly traveller: Person;
-  readonly monitor: Person;
-}
-
-export async function findJourneyParties(
-  exec: Executor,
-  journeyId: string,
-): Promise<JourneyParties | undefined> {
-  const [row] = await exec
-    .select()
-    .from(journey)
-    .innerJoin(company, eq(company.id, journey.companyId))
-    .innerJoin(travellerPerson, eq(travellerPerson.id, journey.travellerId))
-    .innerJoin(monitorPerson, eq(monitorPerson.id, journey.monitorId))
-    .where(eq(journey.id, journeyId));
-
   return row;
 }

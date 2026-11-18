@@ -2,10 +2,11 @@ import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { MAX_SEND_ATTEMPTS, SWEEP_PENDING_MIN_AGE_MIN } from '@/server/config';
-import { insertOutbound } from '@/server/db/repo/message-log';
+import { insertOutbound, recordDeliveryReceipt } from '@/server/db/repo/message-log';
 import { messageLog, type MessageLog } from '@/server/db/schema';
 import { runMessageSend } from '@/server/jobs/handlers/message-send';
 import { runMessageSweep } from '@/server/jobs/handlers/message-sweep';
+import type { MessageGateway } from '@/server/gateway/message-gateway';
 
 import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } from './support/harness';
 
@@ -243,5 +244,108 @@ describe('the sweep', () => {
 
     expect((await reread(row.id)).status).toBe('sending');
     expect(harness.enqueued).toHaveLength(0);
+  });
+});
+
+/**
+ * A gateway whose one call outlives the send claim. `duringCall` runs while the
+ * call is "on the wire", which is where the sweep and a second worker get in.
+ */
+function stallingGateway(
+  duringCall: () => Promise<void>,
+  outcome: { readonly providerSid: string } | Error,
+): MessageGateway {
+  const answer = async (): Promise<{ providerSid: string }> => {
+    await duringCall();
+    if (outcome instanceof Error) throw outcome;
+    return { providerSid: outcome.providerSid };
+  };
+  return { sendSms: answer, placeCall: answer };
+}
+
+describe('a worker whose gateway call outlives its claim', () => {
+  // protects: invariant 3 when the sweep recovers a claim whose gateway call is merely slow,
+  //   not dead: the first worker's late answer must not undo the second worker's send
+  // fails_when: a stale worker's retry release reopens a sent row (a second text), its give-up
+  //   marks a sent row failed, its late success pulls a delivered row back to sent (and so
+  //   re-arms escalation for an alert that arrived), or a late success after the retry failed
+  //   is dropped and the text goes out twice
+  // no_claim: does not prove pg-boss timing; the sweep and the second worker run inside the
+  //   stalled call so the interleaving is deterministic
+  async function recoverAndSendAgain(row: MessageLog): Promise<void> {
+    harness.clock.advanceMinutes(harness.config.sendClaimTimeoutMin + 1);
+    await runMessageSweep(harness.deps);
+    await runMessageSend(harness.deps, { messageId: row.id });
+  }
+
+  it.each([
+    ['releases it for a retry', 0],
+    ['gives up on it', MAX_SEND_ATTEMPTS - 1],
+  ])('leaves the second worker\'s send standing when the stale one %s', async (_label, priorAttempts) => {
+    const row = await queuePrompt();
+    await harness.db.update(messageLog).set({ attempts: priorAttempts }).where(eq(messageLog.id, row.id));
+    const stalled = stallingGateway(() => recoverAndSendAgain(row), new Error('gateway timed out'));
+
+    await runMessageSend({ ...harness.deps, gateway: stalled }, { messageId: row.id }).catch(() => undefined);
+
+    const after = await reread(row.id);
+    expect(harness.gateway.sent).toHaveLength(1);
+    expect(after.status).toBe('sent');
+    expect(after.providerSid).toBe(harness.gateway.sent[0]?.providerSid);
+    const lostClaim = harness.logs.filter(
+      (record) => record.messageId === row.id && /another worker/.test(String(record.msg)),
+    );
+    expect(lostClaim.map((record) => record.level)).toEqual(['warn']);
+  });
+
+  it('never pulls a delivered row back to sent', async () => {
+    const row = await queuePrompt();
+    const stalled = stallingGateway(async () => {
+      await recoverAndSendAgain(row);
+      const secondSid = harness.gateway.sent[0]?.providerSid ?? '';
+      await recordDeliveryReceipt(harness.db, secondSid, 'delivered', null, harness.clock.now());
+    }, { providerSid: 'STALE-FIRST-CALL' });
+
+    await runMessageSend({ ...harness.deps, gateway: stalled }, { messageId: row.id });
+
+    const after = await reread(row.id);
+    expect(after.status).toBe('delivered');
+    expect(after.providerSid).toBe(harness.gateway.sent[0]?.providerSid);
+  });
+
+  it('records its late success when the retry failed, so the text is not sent twice', async () => {
+    const row = await queuePrompt();
+    const stalled = stallingGateway(async () => {
+      harness.gateway.failTimes(1);
+      await recoverAndSendAgain(row).catch(() => undefined);
+    }, { providerSid: 'LATE-FIRST-CALL' });
+
+    await runMessageSend({ ...harness.deps, gateway: stalled }, { messageId: row.id });
+    harness.clock.advanceMinutes(SWEEP_PENDING_MIN_AGE_MIN + 1);
+    const before = harness.enqueued.length;
+    await runMessageSweep(harness.deps);
+
+    const after = await reread(row.id);
+    expect(after.status).toBe('sent');
+    expect(after.providerSid).toBe('LATE-FIRST-CALL');
+    expect(harness.enqueued.slice(before).filter((job) => job.queue === 'message.send')).toEqual([]);
+  });
+});
+
+describe('an outbound row with nobody to send to', () => {
+  // protects: invariant 1 at the database: an outbound text always names a person or a phone
+  // fails_when: the message_log_outbound_has_recipient check is dropped and such a row inserts
+  // no_claim: does not prove the send job's behaviour for a row it finds without a recipient
+  it('is refused by the database', async () => {
+    await expect(
+      harness.db.insert(messageLog).values({
+        companyId: fixture.company.id,
+        direction: 'outbound',
+        purpose: 'checkin_prompt',
+        body: 'nobody',
+        status: 'pending',
+        dedupeKey: 'no-recipient',
+      }),
+    ).rejects.toThrow();
   });
 });

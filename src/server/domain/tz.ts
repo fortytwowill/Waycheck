@@ -1,3 +1,5 @@
+import { MS_PER_MINUTE } from '../clock';
+
 /**
  * The time-zone offset a runtime computes, and the probe that exposes a
  * disagreement between two runtimes.
@@ -12,8 +14,6 @@
  * Traveller was told it would be, and neither would log anything wrong. This
  * module is the measurement; `src/server/tz-guard.ts` is what refuses to start.
  */
-
-const MS_PER_MINUTE = 60_000;
 
 /**
  * The instant the offset is measured at.
@@ -31,14 +31,15 @@ export function runtimeTzdata(): string {
 }
 
 /**
- * Minutes from UTC in `zone` at `instant`. Negative west of Greenwich, so
- * Edmonton on standard time is -420.
+ * How far `zone` is from UTC at `instantMs`, in milliseconds. Positive east of
+ * Greenwich, so Edmonton on standard time is -25_200_000.
  *
- * Reads the offset back out of `Intl` rather than assuming one, the same way
- * `parse-time.ts` does, so the two cannot disagree about what this runtime
- * believes.
+ * Reads the offset back out of `Intl` rather than assuming one. `parse-time.ts`
+ * turns a Traveller's wall-clock time into an instant with this same function,
+ * so the schedule and the start-up probe cannot disagree about what this
+ * runtime believes.
  */
-export function zoneOffsetMinutes(zone: string, instant: Date = TZ_PROBE_INSTANT): number {
+export function zoneOffsetMs(instantMs: number, zone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
     hour12: false,
@@ -48,7 +49,7 @@ export function zoneOffsetMinutes(zone: string, instant: Date = TZ_PROBE_INSTANT
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-  }).formatToParts(instant);
+  }).formatToParts(new Date(instantMs));
 
   const field = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
   // en-US with hour12:false reports midnight as 24 in some ICU versions.
@@ -63,5 +64,10 @@ export function zoneOffsetMinutes(zone: string, instant: Date = TZ_PROBE_INSTANT
     field('second'),
   );
 
-  return (asIfUtc - instant.getTime()) / MS_PER_MINUTE;
+  return asIfUtc - instantMs;
+}
+
+/** Minutes from UTC in `zone` at `instant`. Negative west of Greenwich, so Edmonton on standard time is -420. */
+export function zoneOffsetMinutes(zone: string, instant: Date = TZ_PROBE_INSTANT): number {
+  return zoneOffsetMs(instant.getTime(), zone) / MS_PER_MINUTE;
 }

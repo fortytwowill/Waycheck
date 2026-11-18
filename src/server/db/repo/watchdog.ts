@@ -17,6 +17,12 @@ import { company, heartbeat, journey, outage, person, type Outage } from '../sch
 /** The worker's row in `heartbeat`. One name per process. */
 export const WORKER_PROCESS = 'worker';
 
+/**
+ * The Watchdog's own row in `heartbeat`: when it last ran a check. The Live
+ * Board counts down from it.
+ */
+export const WATCHDOG_PROCESS = 'watchdog';
+
 /** Writes this process's beat. Called on a timer by the worker. */
 export async function recordBeat(exec: Executor, process: string, now: Date): Promise<void> {
   await exec

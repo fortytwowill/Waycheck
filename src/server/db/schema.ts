@@ -4,8 +4,10 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
+  smallint,
   text,
   timestamp,
   unique,
@@ -26,7 +28,11 @@ import {
 const createdAt = timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
 
-export const personRole = pgEnum('person_role', ['traveller', 'monitor']);
+export const personRole = pgEnum('person_role', ['traveller', 'monitor', 'approver']);
+
+/** Which ladder a Fallback belongs to: the Monitor's, or the Approver's. */
+export const fallbackLadder = pgEnum('fallback_ladder', ['monitor', 'approver']);
+export type FallbackLadder = (typeof fallbackLadder.enumValues)[number];
 
 export const consentStatus = pgEnum('consent_status', ['pending', 'granted', 'revoked']);
 
@@ -44,8 +50,44 @@ export const declarationStep = pgEnum('declaration_step', [
   'destination',
   'departure',
   'arrival',
+  'hours_slept',
+  'physical_condition',
+  'mental_condition',
+  'weather',
+  'road_conditions',
+  'night_travel',
+  'phone_coverage',
   'hands_free',
 ]);
+
+/** Weather the Traveller reports. The order is the reply numbers 1–7 (ADR 0008). */
+export const weatherCondition = pgEnum('weather_condition', [
+  'clear',
+  'rain',
+  'snow',
+  'fog_or_smoke',
+  'ice',
+  'wind',
+  'other',
+]);
+export type WeatherCondition = (typeof weatherCondition.enumValues)[number];
+
+export const phoneCoverage = pgEnum('phone_coverage', ['yes', 'no', 'unsure']);
+export type PhoneCoverage = (typeof phoneCoverage.enumValues)[number];
+
+/** Road Conditions the Traveller reports. The order is the reply numbers 1–6. */
+export const roadCondition = pgEnum('road_condition', [
+  'dry',
+  'wet',
+  'snow',
+  'ice',
+  'closure',
+  'other',
+]);
+export type RoadCondition = (typeof roadCondition.enumValues)[number];
+
+export const nightTravelAnswer = pgEnum('night_travel_answer', ['yes', 'no', 'unsure']);
+export type NightTravelAnswer = (typeof nightTravelAnswer.enumValues)[number];
 
 export const checkInState = pgEnum('check_in_state', [
   'scheduled',
@@ -85,7 +127,6 @@ export const company = pgTable('company', {
   name: text('name').notNull(),
   /** IANA zone, for example 'America/Edmonton'. */
   timeZone: text('time_zone').notNull(),
-  /** E.164 number that Travellers text. */
   smsNumber: text('sms_number').notNull().unique(),
   createdAt,
 });
@@ -98,16 +139,31 @@ export const person = pgTable(
       .notNull()
       .references(() => company.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
+    /** Nullable: rows enrolled before email was collected have none. */
+    email: text('email'),
     /** E.164, normalised by src/server/domain/phone.ts on the way in. */
     phone: text('phone').notNull(),
     role: personRole('role').notNull(),
     consent: consentStatus('consent').notNull().default('pending'),
+    /**
+     * The Traveller's emergency contact, from their enrolment form. All three or
+     * none; null for people enrolled before the form existed and for Monitors
+     * and Approvers.
+     */
+    emergencyContactName: text('emergency_contact_name'),
+    /** E.164. */
+    emergencyContactPhone: text('emergency_contact_phone'),
+    emergencyContactRelationship: text('emergency_contact_relationship'),
     createdAt,
     updatedAt,
   },
   (t) => [
     unique('person_company_phone_uniq').on(t.companyId, t.phone),
     index('person_company_role_idx').on(t.companyId, t.role),
+    check(
+      'person_emergency_contact_complete',
+      sql`(${t.emergencyContactName} is null) = (${t.emergencyContactPhone} is null) and (${t.emergencyContactName} is null) = (${t.emergencyContactRelationship} is null)`,
+    ),
   ],
 );
 
@@ -134,11 +190,31 @@ export const journey = pgTable(
     plannedDeparture: timestamp('planned_departure', { withTimezone: true }),
     expectedArrival: timestamp('expected_arrival', { withTimezone: true }),
     handsFree: boolean('hands_free'),
+    declaredWeather: weatherCondition('declared_weather'),
+    /** The Traveller's words when they answered "other" (weather reply 7). */
+    declaredWeatherNote: text('declared_weather_note'),
+    declaredRoad: roadCondition('declared_road'),
+    /** The Traveller's words when they answered "other" (road reply 6). */
+    declaredRoadNote: text('declared_road_note'),
+    nightTravel: nightTravelAnswer('night_travel'),
+    phoneCoverage: phoneCoverage('phone_coverage'),
+    /** Null for Journeys declared before the Risk Score counted only the Traveller's answers. */
+    riskScore: integer('risk_score'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     arrivalPromptSentAt: timestamp('arrival_prompt_sent_at', { withTimezone: true }),
     arrivalAlertSentAt: timestamp('arrival_alert_sent_at', { withTimezone: true }),
     arrivedAt: timestamp('arrived_at', { withTimezone: true }),
     closeReason: text('close_reason'),
+    /** Who closed the Journey from the Console. Set only with close_reason 'monitor_closed'. */
+    closedByUserId: text('closed_by_user_id').references(() => authUser.id, {
+      onDelete: 'restrict',
+    }),
+    /** The Monitor's written reason for closing. */
+    closeNote: text('close_note'),
+    /** The arrival set by the latest Arrival Extension; null when never extended. */
+    arrivalExtendedTo: timestamp('arrival_extended_to', { withTimezone: true }),
+    /** Arrival Extensions so far. Names the arrival round in dedupe and job keys. */
+    extensionCount: integer('extension_count').notNull().default(0),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt,
     updatedAt,
@@ -152,10 +228,26 @@ export const journey = pgTable(
       'journey_arrival_after_departure',
       sql`${t.expectedArrival} is null or ${t.plannedDeparture} is null or ${t.expectedArrival} > ${t.plannedDeparture}`,
     ),
-    check(
-      'journey_close_reason_values',
-      sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input')`,
-    ),
+  check(
+    'journey_close_reason_values',
+    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed')`,
+  ),
+  check(
+    'journey_monitor_close_recorded',
+    sql`${t.closeReason} is distinct from 'monitor_closed' or (${t.closedByUserId} is not null and ${t.closeNote} is not null)`,
+  ),
+  check(
+    'journey_closed_by_only_monitor_close',
+    sql`${t.closedByUserId} is null or ${t.closeReason} = 'monitor_closed'`,
+  ),
+  check(
+    'journey_close_note_length',
+    sql`${t.closeNote} is null or char_length(${t.closeNote}) between 1 and 500`,
+  ),
+  check(
+    'journey_risk_score_range',
+    sql`${t.riskScore} is null or ${t.riskScore} between 0 and 16`,
+  ),
     // One active Journey per Traveller. The partial unique index is the
     // guarantee; a second JOURNEY while one is live is refused by the database,
     // not by a check the handler might forget.
@@ -165,6 +257,58 @@ export const journey = pgTable(
     index('journey_company_state_idx').on(t.companyId, t.state),
   ],
 );
+
+/**
+ * Sleep and condition answers are sensitive, so they live apart from the
+ * Journey with a delete-by date. The retention runner is a later issue; the
+ * column records the deadline.
+ */
+export const declaredCondition = pgTable(
+  'declared_condition',
+  {
+    journeyId: uuid('journey_id')
+      .primaryKey()
+      .references(() => journey.id, { onDelete: 'restrict' }),
+    minutesSlept: integer('minutes_slept'),
+    physicalCondition: integer('physical_condition'),
+    mentalCondition: integer('mental_condition'),
+    retainUntil: timestamp('retain_until', { withTimezone: true }).notNull(),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [
+    check(
+      'declared_condition_minutes_range',
+      sql`${t.minutesSlept} is null or ${t.minutesSlept} between 0 and 1440`,
+    ),
+    check(
+      'declared_condition_physical_range',
+      sql`${t.physicalCondition} is null or ${t.physicalCondition} between 1 and 3`,
+    ),
+    check(
+      'declared_condition_mental_range',
+      sql`${t.mentalCondition} is null or ${t.mentalCondition} between 1 and 3`,
+    ),
+  ],
+);
+
+export type DeclaredCondition = typeof declaredCondition.$inferSelect;
+
+/**
+ * What the outside sources said about a declared Journey, stored for audit
+ * (`docs/adr/0011`). Written once by the `sources.check` job and never read by
+ * the Risk Score: a Monitor or Approver compares it with the Traveller's own
+ * answers in the risk evaluation dialog.
+ */
+export const sourceCheck = pgTable('source_check', {
+  journeyId: uuid('journey_id')
+    .primaryKey()
+    .references(() => journey.id, { onDelete: 'restrict' }),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+  /** Validated on read with SourceCheckResultSchema (src/server/domain/source-check.ts). */
+  result: jsonb('result').notNull(),
+  createdAt,
+});
 
 export const checkIn = pgTable(
   'check_in',
@@ -200,12 +344,95 @@ export const checkIn = pgTable(
 );
 
 /**
- * A Company's ordered list of people to try when the Monitor does not respond
- * (`GLOSSARY.md`, "Fallback"). `SPEC.md:42`: the Monitor is an ordered list with
- * Fallbacks, so position 1 here is the person tried after the Journey's own
- * Monitor, position 2 after them, and so on.
- *
- * Added by the Fallbacks child issue.
+ * Each Arrival Extension set from the Console (SPEC.md Journey lifecycle 8).
+ * Append-only: one row per extension, kept for the Report.
+ */
+export const arrivalExtension = pgTable(
+  'arrival_extension',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    journeyId: uuid('journey_id')
+      .notNull()
+      .references(() => journey.id, { onDelete: 'restrict' }),
+    /** 1-based per Journey; equals journey.extension_count once written. */
+    seq: integer('seq').notNull(),
+    requestedByUserId: text('requested_by_user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'restrict' }),
+    previousArrival: timestamp('previous_arrival', { withTimezone: true }).notNull(),
+    newArrival: timestamp('new_arrival', { withTimezone: true }).notNull(),
+    reason: text('reason').notNull(),
+    riskScoreBefore: integer('risk_score_before'),
+    riskScoreAfter: integer('risk_score_after'),
+    createdAt,
+  },
+  (t) => [
+    unique('arrival_extension_journey_seq_uniq').on(t.journeyId, t.seq),
+    check('arrival_extension_later', sql`${t.newArrival} > ${t.previousArrival}`),
+    check('arrival_extension_reason_length', sql`char_length(${t.reason}) between 1 and 500`),
+  ],
+);
+
+export const approvalState = pgEnum('approval_state', [
+  'pending',
+  'approved',
+  'denied',
+  'withdrawn',
+]);
+
+/**
+ * An Approver's sign-off on an Arrival Extension that raised the Risk Score
+ * above the threshold. Asked by text, top of the Approver list first; no
+ * answer within APPROVAL_TIMEOUT_MIN asks the next person; nobody left denies it.
+ */
+export const approval = pgTable(
+  'approval',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => company.id, { onDelete: 'restrict' }),
+    journeyId: uuid('journey_id')
+      .notNull()
+      .references(() => journey.id, { onDelete: 'restrict' }),
+    arrivalExtensionId: uuid('arrival_extension_id')
+      .notNull()
+      .references(() => arrivalExtension.id, { onDelete: 'restrict' }),
+    /** Written only through transitionApproval. */
+    state: approvalState('state').notNull().default('pending'),
+    /** Who is being asked now; null only when the Approver list was empty. */
+    askedPersonId: uuid('asked_person_id').references(() => person.id, { onDelete: 'restrict' }),
+    askedPosition: integer('asked_position'),
+    askedAt: timestamp('asked_at', { withTimezone: true }),
+    decidedByPersonId: uuid('decided_by_person_id').references(() => person.id, {
+      onDelete: 'restrict',
+    }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    denialCause: text('denial_cause'),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [
+    unique('approval_extension_uniq').on(t.arrivalExtensionId),
+    check(
+      'approval_denial_cause_values',
+      sql`${t.denialCause} is null or ${t.denialCause} in ('approver_no', 'timeout', 'no_approver')`,
+    ),
+    check(
+      'approval_denied_has_cause',
+      sql`(${t.state} = 'denied') = (${t.denialCause} is not null)`,
+    ),
+    index('approval_pending_journey_idx')
+      .on(t.journeyId)
+      .where(sql`${t.state} = 'pending'`),
+  ],
+);
+
+/**
+ * A Company's two ordered contact lists, one per `ladder`. On the `monitor`
+ * list, position 1 is the Monitor every new Journey gets and positions 2 and up
+ * are their Fallbacks, tried in order. The `approver` list works the same way
+ * for Approvals.
  */
 export const fallback = pgTable(
   'fallback',
@@ -217,19 +444,27 @@ export const fallback = pgTable(
     personId: uuid('person_id')
       .notNull()
       .references(() => person.id, { onDelete: 'restrict' }),
-    /** 1-based. The Journey's own Monitor is position 0 and is not a row here. */
+    /** 1-based. Position 1 is the Monitor (or Approver); positions 2 and up are Fallbacks. */
     position: integer('position').notNull(),
+    ladder: fallbackLadder('ladder').notNull().default('monitor'),
     createdAt,
     updatedAt,
   },
   (t) => [
     // One person per position, and nobody twice: a list with a gap or a repeat
-    // would silently shorten the ladder.
-    unique('fallback_company_position_uniq').on(t.companyId, t.position),
-    unique('fallback_company_person_uniq').on(t.companyId, t.personId),
+    unique('fallback_company_ladder_position_uniq').on(t.companyId, t.ladder, t.position),
+    unique('fallback_company_ladder_person_uniq').on(t.companyId, t.ladder, t.personId),
     check('fallback_position_positive', sql`${t.position} > 0`),
   ],
 );
+
+export const enrolmentState = pgEnum('enrolment_state', [
+  'invited',
+  'submitted',
+  'approved',
+  'rejected',
+  'cancelled',
+]);
 
 export const messageLog = pgTable(
   'message_log',
@@ -240,6 +475,8 @@ export const messageLog = pgTable(
       .references(() => company.id, { onDelete: 'restrict' }),
     /** Null for an unknown sender, whose text is logged and ignored. */
     personId: uuid('person_id').references(() => person.id, { onDelete: 'restrict' }),
+    /** E.164 recipient for an outbound text to someone not enrolled yet (an enrolment invitation). Null when person_id names the recipient. */
+    toPhone: text('to_phone'),
     journeyId: uuid('journey_id').references(() => journey.id, { onDelete: 'restrict' }),
     direction: messageDirection('direction').notNull(),
     /** Defaults to `sms`: every row written before voice existed was one. */
@@ -279,6 +516,77 @@ export const messageLog = pgTable(
     // Journey. Without it every board refresh scanned the whole table for
     // each row.
     index('message_log_journey_idx').on(t.journeyId),
+    check(
+      'message_log_outbound_has_recipient',
+      sql`${t.direction} = 'inbound' or ${t.personId} is not null or ${t.toPhone} is not null`,
+    ),
+  ],
+);
+
+/**
+ * An Admin's invitation to one would-be Traveller, Monitor or Approver, and what they sent back. The
+ * link carries a random token; only its SHA-256 is stored. A person row is
+ * created or re-granted only on approval.
+ */
+export const enrolment = pgTable(
+  'enrolment',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => company.id, { onDelete: 'restrict' }),
+    /** Who the invitation is for. The default fills rows written before Monitors and Approvers could be invited. */
+    role: personRole('role').notNull().default('traveller'),
+    /** E.164. */
+    invitedPhone: text('invited_phone'),
+    /** Lower-case. */
+    invitedEmail: text('invited_email'),
+    tokenHash: text('token_hash').notNull(),
+    tokenExpiresAt: timestamp('token_expires_at', { withTimezone: true }).notNull(),
+    linkSentAt: timestamp('link_sent_at', { withTimezone: true }).notNull(),
+    invitedByUserId: text('invited_by_user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'restrict' }),
+    /** Written only through transitionEnrolment. */
+    state: enrolmentState('state').notNull().default('invited'),
+    name: text('name'),
+    phone: text('phone'),
+    email: text('email'),
+    emergencyContactName: text('emergency_contact_name'),
+    emergencyContactPhone: text('emergency_contact_phone'),
+    emergencyContactRelationship: text('emergency_contact_relationship'),
+    consentedAt: timestamp('consented_at', { withTimezone: true }),
+    /** When a Monitor or Approver ticked that they accept the role's duties. Null for Travellers. */
+    dutiesAcceptedAt: timestamp('duties_accepted_at', { withTimezone: true }),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    decidedByUserId: text('decided_by_user_id').references(() => authUser.id, {
+      onDelete: 'restrict',
+    }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    personId: uuid('person_id').references(() => person.id, { onDelete: 'restrict' }),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [
+    unique('enrolment_token_uniq').on(t.tokenHash),
+    check(
+      'enrolment_has_contact',
+      sql`${t.invitedPhone} is not null or ${t.invitedEmail} is not null`,
+    ),
+    check(
+      'enrolment_submitted_complete',
+      sql`${t.state} not in ('submitted', 'approved', 'rejected') or (${t.name} is not null and ${t.phone} is not null and ${t.email} is not null and ${t.consentedAt} is not null and ${t.submittedAt} is not null and (${t.role} <> 'traveller' or (${t.emergencyContactName} is not null and ${t.emergencyContactPhone} is not null and ${t.emergencyContactRelationship} is not null)) and (${t.role} = 'traveller' or ${t.dutiesAcceptedAt} is not null))`,
+    ),
+    check(
+      'enrolment_approved_has_person',
+      sql`(${t.state} = 'approved') = (${t.personId} is not null)`,
+    ),
+    uniqueIndex('enrolment_open_phone_uniq')
+      .on(t.companyId, t.invitedPhone)
+      .where(sql`${t.state} in ('invited', 'submitted') and ${t.invitedPhone} is not null`),
+    uniqueIndex('enrolment_open_email_uniq')
+      .on(t.companyId, t.invitedEmail)
+      .where(sql`${t.state} in ('invited', 'submitted') and ${t.invitedEmail} is not null`),
   ],
 );
 
@@ -368,6 +676,13 @@ export type NewMessageLog = typeof messageLog.$inferInsert;
 export type Heartbeat = typeof heartbeat.$inferSelect;
 export type Outage = typeof outage.$inferSelect;
 export type Fallback = typeof fallback.$inferSelect;
+export type ArrivalExtension = typeof arrivalExtension.$inferSelect;
+export type Approval = typeof approval.$inferSelect;
+export type ApprovalState = (typeof approvalState.enumValues)[number];
+export type Enrolment = typeof enrolment.$inferSelect;
+export type EnrolmentState = (typeof enrolmentState.enumValues)[number];
+/** Why an Approval was denied. Kept in step with the `approval_denial_cause_values` check. */
+export type DenialCause = 'approver_no' | 'timeout' | 'no_approver';
 
 /**
  * Why a Journey closed. Kept in step with the `journey_close_reason_values`
@@ -380,7 +695,8 @@ export type CloseReason =
   | 'idle_timeout'
   | 'not_started'
   | 'arrived'
-  | 'bad_input';
+  | 'bad_input'
+  | 'monitor_closed';
 
 export type JourneyState = (typeof journeyState.enumValues)[number];
 export type DeclarationStep = (typeof declarationStep.enumValues)[number];
@@ -468,7 +784,7 @@ export const authOrganization = pgTable('auth_organization', {
   updatedAt: timestamp('updated_at', { withTimezone: true }),
 }, (t) => [uniqueIndex('auth_organization_slug_uniq').on(t.slug)]);
 
-/** Console roles live in `role` as Better Auth stores them: `owner`, `admin`, `monitor`, `approver`, or `member`. */
+/** Console roles live in `role` as Better Auth stores them: `admin`, `monitor`, `approver`, or `member`. */
 export const authMember = pgTable('auth_member', {
   id: text('id').primaryKey(),
   organizationId: text('organization_id')
@@ -529,10 +845,39 @@ export const bugReport = pgTable('bug_report', {
 
 export type BugReport = typeof bugReport.$inferSelect;
 
+/**
+ * Settings that belong to the whole platform, not one Company. One row, `id = 1`.
+ * Today that is the Watchdog's check interval; one Watchdog process serves every
+ * Company, so the value cannot be per Company.
+ */
+export const platformSetting = pgTable(
+  'platform_setting',
+  {
+    id: smallint('id').primaryKey().default(1),
+    watchdogIntervalSec: integer('watchdog_interval_sec').notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    /**
+     * Set when a Monitor presses refresh or the operator saves an interval; the
+     * Watchdog clears it when it wakes.
+     */
+    watchdogCheckRequestedAt: timestamp('watchdog_check_requested_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('platform_setting_single_row', sql`${t.id} = 1`),
+    check('platform_setting_watchdog_interval_range', sql`${t.watchdogIntervalSec} between 15 and 300`),
+  ],
+);
+
 /** Every table, for the truncate helper tests use between cases. */
 export const allTables = [
   messageLog,
+  enrolment,
+  approval,
+  arrivalExtension,
   checkIn,
+  declaredCondition,
+  sourceCheck,
   journey,
   fallback,
   person,
@@ -541,6 +886,7 @@ export const allTables = [
   heartbeat,
   bugReport,
   tzBaseline,
+  platformSetting,
   authSession,
   authAccount,
   authVerification,
@@ -560,9 +906,21 @@ export const companyCredential = pgTable('company_credential', {
   companyId: uuid('company_id')
     .primaryKey()
     .references(() => company.id, { onDelete: 'cascade' }),
-  twilioAccountSid: text('twilio_account_sid').notNull(),
-  twilioAuthTokenEncrypted: text('twilio_auth_token_encrypted').notNull(),
-  twilioFromNumber: text('twilio_from_number').notNull(),
+  // The Twilio trio is all-or-nothing in practice; nullable because a Company
+  // may save outside-service keys before it saves Twilio.
+  twilioAccountSid: text('twilio_account_sid'),
+  twilioAuthTokenEncrypted: text('twilio_auth_token_encrypted'),
+  twilioFromNumber: text('twilio_from_number'),
+  /** Sealed like the Twilio token. One key serves Routes, Geocoding and Weather. */
+  googleMapsKeyEncrypted: text('google_maps_key_encrypted'),
+  roadAlbertaKeyEncrypted: text('road_alberta_key_encrypted'),
+  roadSaskatchewanKeyEncrypted: text('road_saskatchewan_key_encrypted'),
+  roadManitobaKeyEncrypted: text('road_manitoba_key_encrypted'),
+  /** DriveBC (British Columbia) is open data: a switch, not a key. */
+  roadBcEnabled: boolean('road_bc_enabled').notNull().default(false),
+  /** Company-owned Resend key for mail sent on the Company's behalf (ADR 0010). */
+  resendApiKeyEncrypted: text('resend_api_key_encrypted'),
+  resendFrom: text('resend_from'),
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 });

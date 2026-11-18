@@ -1,6 +1,8 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resetConfigCache } from '@/server/config';
+import { getConfig, resetConfigCache } from '@/server/config';
+import { openCredential } from '@/server/crypto/credentials';
+import { appendToList } from '@/server/db/repo/person';
 import {
   authMember,
   authOrganization,
@@ -8,28 +10,30 @@ import {
   authUser,
   companyCredential,
   fallback,
+  person,
+  platformSetting,
 } from '@/server/db/schema';
 
-// One route file owns the settings surface: page data (GET), the sealed
-// credential save (PUT), and Fallback append/reorder/remove.
-import {
-  GET as settingsGet,
-  PUT as credentialsPut,
-  POST as fallbackAdd,
-  PATCH as fallbackReorder,
-  DELETE as fallbackRemove,
-} from '../../app/api/console/settings/route';
+// One route file owns the settings surface: page data (GET) and the sealed
+// credential save (PUT). The contact lists have their own route file.
+import { GET as settingsGet, PUT as credentialsPut } from '../../app/api/console/settings/route';
+import { PATCH as fallbackReorder, DELETE as fallbackRemove } from '../../app/api/console/contacts/route';
+import { PUT as watchdogPut } from '../../app/api/console/settings/watchdog/route';
+import { PUT as emailPut } from '../../app/api/console/settings/email/route';
+import { PUT as sourcesPut } from '../../app/api/console/settings/sources/route';
+import { POST as testPost } from '../../app/api/console/settings/test/route';
 import { createHarness, seedFixture, testDbUrl, truncateAll, type Harness } from './support/harness';
 
 /**
  * card:
  *   protects: the Admin-only settings API. The Twilio token is stored sealed
  *     (the plaintext never lands in a row and the GET never renders it), and
- *     the Fallback ladder is append/reorder/remove through the same gate.
- *     Monitors are refused on every verb.
- *   fails_when: a Monitor saves credentials or edits the Fallback list, a save
- *     stores the plaintext token, the GET renders a token, or an edit is
- *     silently dropped
+ *     the Monitor and Approver lists are reorder/remove through the same
+ *     gate, with the last Monitor protected from removal. Monitors are refused
+ *     on every verb.
+ *   fails_when: a Monitor saves credentials or edits a contact list, a save
+ *     stores the plaintext token, the GET renders a token, an edit is silently
+ *     dropped, or the only Monitor can be removed
  *   no_claim: does not prove the sealed credential works against Twilio (no
  *     real account is contacted), and the crypto round-trip lives in the
  *     credentials unit test
@@ -50,7 +54,7 @@ afterAll(() => {
 
 let harness: Harness;
 let fixture: Awaited<ReturnType<typeof seedFixture>>;
-let ownerToken = '';
+let adminToken = '';
 const now = new Date('2026-07-15T16:00:00.000Z');
 
 beforeEach(async () => {
@@ -67,35 +71,35 @@ beforeEach(async () => {
     updatedAt: now,
   });
   await harness.db.insert(authUser).values({
-    id: 'user-owner',
-    name: 'Owner',
-    email: 'owner@example.com',
+    id: 'user-admin',
+    name: 'Admin',
+    email: 'admin@example.com',
     emailVerified: true,
     createdAt: now,
     updatedAt: now,
   });
   await harness.db.insert(authMember).values({
-    id: 'member-owner',
+    id: 'member-admin',
     organizationId: fixture.company.id,
-    userId: 'user-owner',
-    role: 'owner',
+    userId: 'user-admin',
+    role: 'admin',
     createdAt: now,
   });
   await harness.db.insert(authSession).values({
-    id: 'session-owner',
-    token: 'session-owner',
+    id: 'session-admin',
+    token: 'session-admin',
     expiresAt: new Date(Date.now() + 3600_000),
     createdAt: now,
     updatedAt: now,
-    userId: 'user-owner',
+    userId: 'user-admin',
   });
-  ownerToken = 'session-owner';
+  adminToken = 'session-admin';
 });
 
 function settingsRequest(
   method: 'GET' | 'PUT',
   body?: Record<string, unknown>,
-  token = ownerToken,
+  token = adminToken,
 ): Request {
   return new Request('http://localhost/api/console/settings', {
     method,
@@ -112,6 +116,17 @@ const CREDENTIALS = {
   twilioAuthToken: 'super-secret-token-value',
   twilioFromNumber: '+15551234567',
 };
+
+/** A contact already on a list, as an approved invitation leaves them. */
+async function addContact(ladder: 'monitor' | 'approver', name: string, phone: string): Promise<string> {
+  const [row] = await harness.db
+    .insert(person)
+    .values({ companyId: fixture.company.id, name, phone, role: ladder, consent: 'granted' })
+    .returning({ id: person.id });
+  if (!row) throw new Error('addContact: no row');
+  await appendToList(harness.db, fixture.company.id, ladder, row.id);
+  return row.id;
+}
 
 describe('the settings API', () => {
   it('reports unconfigured credentials before the first save', async () => {
@@ -166,7 +181,7 @@ describe('the settings API', () => {
       userId: monitorUser.id,
     });
 
-    // The monitor's own session cookie, not the owner fixture's.
+    // The monitor's own session cookie, not the Admin fixture's.
     const monitorRead = await settingsGet(
       new Request('http://localhost/api/console/settings', {
         headers: { cookie: 'better-auth.session_token=session-monitor' },
@@ -189,54 +204,339 @@ describe('the settings API', () => {
     );
     expect(monitorWrite.status).toBe(403);
 
-
+    const monitorReorder = await fallbackReorder(
+      fallbackRequest('PATCH', { ladder: 'monitor', order: [fixture.monitor.id] }, '', 'session-monitor'),
+    );
+    expect(monitorReorder.status).toBe(403);
   });
 
-  it('appends, reorders and removes fallback contacts through the API', async () => {
+  it('reorders and removes contacts through the API, the top person being the Monitor', async () => {
     for (const [loopIndex, name] of ['Frankie One', 'Frankie Two', 'Frankie Three'].entries()) {
-      const response = await fallbackAdd(
-        fallbackRequest('POST', {
-          name,
-          phone: `+1403555011${String(loopIndex + 1)}`,
-        }),
-      );
-      expect(response.status).toBe(201);
+      await addContact('monitor', name, `+1403555011${String(loopIndex + 1)}`);
     }
 
+    // The fixture Monitor holds position 1, so three contacts make four.
     let rows = await harness.db.select().from(fallback).orderBy(fallback.position);
-    expect(rows.map((row) => row.position)).toEqual([1, 2, 3]);
+    expect(rows.map((row) => row.position)).toEqual([1, 2, 3, 4]);
     const idsAfterAppend = rows.map((row) => row.personId);
 
-    await fallbackReorder(
-      fallbackRequest('PATCH', { order: [idsAfterAppend[2], idsAfterAppend[0], idsAfterAppend[1]] }),
+    // The whole list is sent, position 1 included: the last Fallback becomes the Monitor.
+    const reordered = await fallbackReorder(
+      fallbackRequest('PATCH', {
+        ladder: 'monitor',
+        order: [idsAfterAppend[3], idsAfterAppend[0], idsAfterAppend[1], idsAfterAppend[2]],
+      }),
     );
+    expect(reordered.status).toBe(200);
     rows = await harness.db.select().from(fallback).orderBy(fallback.position);
-    expect(rows[0]?.personId).toBe(idsAfterAppend[2]);
+    expect(rows[0]?.personId).toBe(idsAfterAppend[3]);
 
     await fallbackRemove(
-      fallbackRequest('DELETE', undefined, idsAfterAppend[2]),
+      fallbackRequest('DELETE', undefined, `?ladder=monitor&personId=${idsAfterAppend[3]}`),
     );
     rows = await harness.db.select().from(fallback).orderBy(fallback.position);
-    expect(rows).toHaveLength(2);
-    expect(rows.map((row) => row.position)).toEqual([1, 2]);
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.position)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps the Monitor list and the Approver list in separate position runs', async () => {
+    let n = 0;
+    for (const ladder of ['monitor', 'approver', 'monitor', 'approver'] as const) {
+      n += 1;
+      await addContact(ladder, `Contact ${String(n)}`, `+1403555012${String(n)}`);
+    }
+
+    const rows = await harness.db.select().from(fallback);
+    // The fixture Monitor holds position 1 of the Monitor list.
+    const expected = { monitor: [1, 2, 3], approver: [1, 2] };
+    for (const ladder of ['monitor', 'approver'] as const) {
+      const positions = rows
+        .filter((row) => row.ladder === ladder)
+        .map((row) => row.position)
+        .sort();
+      expect(positions).toEqual(expected[ladder]);
+    }
+  });
+
+  it('refuses a stale reorder and leaves the positions as they were', async () => {
+    for (const n of [1, 2]) await addContact('monitor', `Frankie ${String(n)}`, `+1403555013${String(n)}`);
+    const before = await harness.db.select().from(fallback).orderBy(fallback.position);
+    const [first] = before;
+
+    const stale = await fallbackReorder(
+      fallbackRequest('PATCH', { ladder: 'monitor', order: [first?.personId] }),
+    );
+    expect(stale.status).toBe(409);
+
+    const after = await harness.db.select().from(fallback).orderBy(fallback.position);
+    expect(after.map((row) => [row.personId, row.position])).toEqual(
+      before.map((row) => [row.personId, row.position]),
+    );
+  });
+
+  it('refuses to remove the only Monitor and changes nothing', async () => {
+    const response = await fallbackRemove(
+      fallbackRequest('DELETE', undefined, `?ladder=monitor&personId=${fixture.monitor.id}`),
+    );
+
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toBe(
+      'The Monitor list needs at least one person. Add someone else before removing the last one.',
+    );
+    const rows = await harness.db.select().from(fallback);
+    expect(rows.map((row) => [row.ladder, row.personId, row.position])).toEqual([
+      ['monitor', fixture.monitor.id, 1],
+    ]);
   });
 });
 
 function fallbackRequest(
-  method: 'POST' | 'PATCH' | 'DELETE',
+  method: 'PATCH' | 'DELETE',
   body?: unknown,
-  personId?: string,
+  query = '',
+  token = adminToken,
 ): Request {
-  const url =
-    method === 'DELETE' && personId
-      ? `http://localhost/api/console/fallbacks?personId=${encodeURIComponent(personId)}`
-      : 'http://localhost/api/console/fallbacks';
-  return new Request(url, {
+  return new Request(`http://localhost/api/console/contacts${query}`, {
     method,
     headers: {
-      cookie: `better-auth.session_token=${ownerToken}`,
+      cookie: `better-auth.session_token=${token}`,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 }
+
+describe('outside services', () => {
+  const KEYS = {
+    googleMapsKey: 'AIzaDummyDummyDummyDummyDummyDummyDummy0',
+    roadAlbertaKey: 'dummy-alberta-key',
+    roadSaskatchewanKey: 'dummy-sk-key',
+    roadManitobaKey: 'dummy-mb-key',
+  };
+
+  function sourcesRequest(body: unknown, token = adminToken): Request {
+    return new Request('http://localhost/api/console/settings/sources', {
+      method: 'PUT',
+      headers: { cookie: `better-auth.session_token=${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function testRequest(body: unknown, token = adminToken): Request {
+    return new Request('http://localhost/api/console/settings/test', {
+      method: 'POST',
+      headers: { cookie: `better-auth.session_token=${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function monitorSession(): Promise<string> {
+    await harness.db.insert(authUser).values({
+      id: 'user-monitor-svc',
+      name: 'Monitor',
+      email: 'monitor@example.com',
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await harness.db.insert(authMember).values({
+      id: 'member-monitor-svc',
+      organizationId: fixture.company.id,
+      userId: 'user-monitor-svc',
+      role: 'monitor',
+      createdAt: now,
+    });
+    await harness.db.insert(authSession).values({
+      id: 'session-monitor-svc',
+      token: 'session-monitor-svc',
+      expiresAt: new Date(Date.now() + 3600_000),
+      createdAt: now,
+      updatedAt: now,
+      userId: 'user-monitor-svc',
+    });
+    return 'session-monitor-svc';
+  }
+
+  it('stores every key sealed and reports booleans only', async () => {
+    const saved = await sourcesPut(sourcesRequest({ ...KEYS, roadBcEnabled: true }));
+    expect(saved.status).toBe(200);
+
+    const [row] = await harness.db.select().from(companyCredential);
+    const config = getConfig();
+    expect(row?.googleMapsKeyEncrypted).not.toBe(KEYS.googleMapsKey);
+    expect(openCredential(config, row?.googleMapsKeyEncrypted ?? '')).toBe(KEYS.googleMapsKey);
+    expect(openCredential(config, row?.roadAlbertaKeyEncrypted ?? '')).toBe(KEYS.roadAlbertaKey);
+    expect(openCredential(config, row?.roadSaskatchewanKeyEncrypted ?? '')).toBe(KEYS.roadSaskatchewanKey);
+    expect(openCredential(config, row?.roadManitobaKeyEncrypted ?? '')).toBe(KEYS.roadManitobaKey);
+    expect(row?.roadBcEnabled).toBe(true);
+
+    const response = await settingsGet(settingsRequest('GET'));
+    const raw = await response.text();
+    for (const key of Object.values(KEYS)) expect(raw).not.toContain(key);
+    const parsed = JSON.parse(raw) as {
+      credentials: { configured: boolean };
+      sources: Record<string, boolean>;
+    };
+    expect(parsed.sources).toEqual({
+      googleMaps: true,
+      roadAlberta: true,
+      roadSaskatchewan: true,
+      roadManitoba: true,
+      roadBcEnabled: true,
+    });
+    // Saving services alone does not make Twilio "configured".
+    expect(parsed.credentials.configured).toBe(false);
+  });
+
+  it('keeps earlier keys when a later save carries only one', async () => {
+    await sourcesPut(sourcesRequest(KEYS));
+    await sourcesPut(sourcesRequest({ roadBcEnabled: true }));
+    const [row] = await harness.db.select().from(companyCredential);
+    expect(row?.googleMapsKeyEncrypted).toBeTruthy();
+    expect(row?.roadBcEnabled).toBe(true);
+  });
+
+  it('refuses an empty save', async () => {
+    expect((await sourcesPut(sourcesRequest({}))).status).toBe(400);
+  });
+
+  it('tells the Admin a refused Google key is refused, without echoing the key', async () => {
+    await sourcesPut(sourcesRequest({ googleMapsKey: KEYS.googleMapsKey }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({ status: 'REQUEST_DENIED', error_message: 'The provided API key is invalid.' }),
+        ),
+      ),
+    );
+    try {
+      const response = await testPost(testRequest({ source: 'google_maps' }));
+      const raw = await response.text();
+      expect(raw).not.toContain(KEYS.googleMapsKey);
+      const body = JSON.parse(raw) as { ok: boolean; detail: string };
+      expect(body.ok).toBe(false);
+      expect(body.detail).toContain('Geocoding refused: The provided API key is invalid.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('says so when a keyed source has nothing saved', async () => {
+    const response = await testPost(testRequest({ source: 'road_alberta' }));
+    expect(await response.json()).toEqual({ ok: false, detail: 'No key is saved yet.' });
+  });
+
+  it('refuses a Monitor on both routes', async () => {
+    const token = await monitorSession();
+    expect((await sourcesPut(sourcesRequest(KEYS, token))).status).toBe(403);
+    expect((await testPost(testRequest({ source: 'road_bc' }, token))).status).toBe(403);
+  });
+});
+
+describe('Company email (Resend)', () => {
+  const RESEND_KEY = 're_dummydummydummydummy';
+
+  function emailRequest(body: unknown): Request {
+    return new Request('http://localhost/api/console/settings/email', {
+      method: 'PUT',
+      headers: { cookie: `better-auth.session_token=${adminToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function errorOf(response: Response): Promise<string> {
+    const body = (await response.json()) as { error: string };
+    return body.error;
+  }
+
+  it('refuses a From address a provider would refuse', async () => {
+    const response = await emailPut(emailRequest({ resendApiKey: RESEND_KEY, from: 'no-reply@localhost' }));
+    expect(response.status).toBe(400);
+  });
+
+  it('refuses a key that does not start with re_', async () => {
+    const response = await emailPut(
+      emailRequest({ resendApiKey: 'sk_dummydummydummydummy', from: 'Test Co <alerts@example.com>' }),
+    );
+    expect(response.status).toBe(400);
+    expect(await errorOf(response)).toBe('A Resend API key starts with re_');
+  });
+
+  it('wants both fields on the first save', async () => {
+    const response = await emailPut(emailRequest({ resendApiKey: RESEND_KEY }));
+    expect(response.status).toBe(400);
+    expect(await errorOf(response)).toBe('Enter both the Resend key and the From address.');
+  });
+
+  it('stores the key sealed, and the page data shows the From but never the key', async () => {
+    const saved = await emailPut(
+      emailRequest({ resendApiKey: RESEND_KEY, from: 'Test Co <alerts@example.com>' }),
+    );
+    expect(saved.status).toBe(200);
+
+    const [row] = await harness.db.select().from(companyCredential);
+    expect(row?.resendApiKeyEncrypted).not.toBe(RESEND_KEY);
+    expect(openCredential(getConfig(), row?.resendApiKeyEncrypted ?? '')).toBe(RESEND_KEY);
+
+    const raw = await (await settingsGet(settingsRequest('GET'))).text();
+    expect(raw).not.toContain(RESEND_KEY);
+    const parsed = JSON.parse(raw) as { email: { configured: boolean; from: string } };
+    expect(parsed.email).toEqual({ configured: true, from: 'Test Co <alerts@example.com>' });
+  });
+
+  it('keeps the saved From when a later save carries only a new key', async () => {
+    await emailPut(emailRequest({ resendApiKey: RESEND_KEY, from: 'Test Co <alerts@example.com>' }));
+    const replaced = await emailPut(emailRequest({ resendApiKey: 're_anotherdummykey0123456' }));
+    expect(replaced.status).toBe(200);
+    const [row] = await harness.db.select().from(companyCredential);
+    expect(row?.resendFrom).toBe('Test Co <alerts@example.com>');
+  });
+});
+
+describe('Watchdog interval', () => {
+  function watchdogRequest(body: unknown): Request {
+    return new Request('http://localhost/api/console/settings/watchdog', {
+      method: 'PUT',
+      headers: { cookie: `better-auth.session_token=${adminToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  afterEach(() => {
+    delete process.env.OPERATOR_EMAIL;
+    resetConfigCache();
+  });
+
+  it('refuses an Admin who is not the platform operator', async () => {
+    const response = await watchdogPut(watchdogRequest({ intervalSec: 30 }));
+    expect(response.status).toBe(403);
+    expect(await harness.db.select().from(platformSetting)).toHaveLength(0);
+  });
+
+  it('lets the operator save an interval, shows it, and refuses one out of range', async () => {
+    process.env.OPERATOR_EMAIL = ' Admin@Example.com ';
+    resetConfigCache();
+
+    const saved = await watchdogPut(watchdogRequest({ intervalSec: 30 }));
+    expect(saved.status).toBe(200);
+    // Saving also asks the Watchdog to wake, so the new interval applies at once.
+    const [row] = await harness.db.select().from(platformSetting);
+    expect(row?.watchdogCheckRequestedAt).not.toBeNull();
+
+    const page = (await (await settingsGet(settingsRequest('GET'))).json()) as {
+      watchdog: { intervalSec: number; editable: boolean };
+    };
+    expect(page.watchdog).toMatchObject({ intervalSec: 30, editable: true });
+
+    expect((await watchdogPut(watchdogRequest({ intervalSec: 301 }))).status).toBe(400);
+    expect((await watchdogPut(watchdogRequest({ intervalSec: 14 }))).status).toBe(400);
+  });
+
+  it('shows the default, read-only, to everyone else', async () => {
+    const page = (await (await settingsGet(settingsRequest('GET'))).json()) as {
+      watchdog: { intervalSec: number; editable: boolean };
+    };
+    expect(page.watchdog).toMatchObject({ intervalSec: 60, editable: false });
+  });
+});

@@ -29,7 +29,7 @@ purpose**. The board carries a Traveller's location and the number that reaches
 them, so nothing may serve it before Better Auth and the role model exist. Until
 then nothing shows a Monitor what is happening, and an Undelivered Alert is
 visible only in an email and a log line. Nothing manages the Fallback list
-either: rows are made by hand or by `pnpm seed`. There is no Admin identity, so
+either: rows are made by hand or by `bun run seed`. There is no Admin identity, so
 Degraded Mode cannot text the Admins. The hourly per-Company messaging health
 check, which needs real Twilio credentials, the Approver alerts, and the
 Monitor's power to close a flagged Journey are all still missing.
@@ -46,7 +46,7 @@ Board page.
 2. `SPEC.md`: product behaviour.
 3. `docs/adr/`: decisions already made. Do not reverse one without asking.
 4. `docs/BUILD-PLAN.md`: what to build now, in order, with checks.
-5. The doc for the area you touch: `docs/BACKEND.md`, `docs/DATABASE.md`, `docs/FRONTEND.md`, `docs/TESTING.md`, `docs/DEVTOOLS.md`.
+5. The doc for the area you touch: `docs/BACKEND.md`, `docs/DATABASE.md`, `docs/FRONTEND.md`, `docs/TESTING.md`, `docs/DEVTOOLS.md`, `docs/DEPLOYMENT.md`.
 
 ## Language
 
@@ -56,30 +56,36 @@ Board page.
 
 ## Stack
 
-TypeScript (strict), Next.js App Router, Postgres, Drizzle ORM with `postgres` driver, `pg-boss` for durable jobs, zod at every boundary, vitest, pnpm, Docker Compose. Later: Better Auth, Mantine v9, Twilio, Google Maps.
+TypeScript (strict), Next.js App Router, Postgres, Drizzle ORM with `postgres` driver, `pg-boss` for durable jobs, zod at every boundary, vitest, Bun (runtime and package manager; coverage runs on Node), containers run by Kiri (`kiri compose`, see "Containers"). Later: Better Auth, Mantine v9, Twilio, Google Maps.
 
-Process model: `web` (Next.js), `worker` (job runner), `watchdog`, `db`. In development, web, worker and watchdog run with pnpm and only the databases and tools run in Docker. The Watchdog is started independently of the worker on purpose (`docs/adr/0006`). Development tools: Mailpit, a dev console, Drizzle Studio and a tunnel, all switchable off (`docs/DEVTOOLS.md`).
+Process model: `web` (Next.js), `worker` (job runner), `watchdog`, `db`. In development, web, worker and watchdog run on Bun and only the databases and tools run in containers. The Watchdog is started independently of the worker on purpose (`docs/adr/0006`). Development tools: Mailpit, a dev console, Drizzle Studio and a tunnel, all switchable off (`docs/DEVTOOLS.md`).
+
+## Containers
+
+Always use **Kiri** (`kiri`, https://runkiri.com/) for every container task, never Docker Desktop, Colima or OrbStack: `kiri compose …` instead of `docker compose …`, and `kiri run|ps|exec|logs|build|pull|images`. The compose file keeps its standard name, `docker-compose.yml`, which `kiri compose` reads. If `kiri` fails, start its daemon (`kiri daemon`) or app; never fall back to another engine. Tools that shell out to `docker` themselves may keep doing so, because Kiri answers the Docker API.
 
 ## Commands
 
 These names are fixed. Create them in `package.json` exactly.
 
 ```bash
-pnpm dev            # web
-pnpm worker         # job runner
-pnpm watchdog       # Watchdog: detects a dead worker and raises Degraded Mode
-pnpm test           # vitest run
-pnpm typecheck      # tsc --noEmit
-pnpm lint           # eslint .
-pnpm db:generate    # drizzle-kit generate
-pnpm db:migrate     # drizzle-kit migrate
-pnpm seed           # idempotent: Company, Monitor, Traveller, Fallback
-pnpm sim            # simulate an inbound SMS: pnpm sim --from +14035550101 --body START
-pnpm dev:tools      # docker compose --profile dev-tools up -d (Mailpit)
-pnpm db:studio      # drizzle-kit studio
+bun run dev            # web
+bun run worker         # job runner
+bun run watchdog       # Watchdog: detects a dead worker and raises Degraded Mode
+bun run test           # vitest run
+bun run typecheck      # tsc --noEmit
+bun run lint           # eslint .
+bun run db:generate    # drizzle-kit generate
+bun run db:migrate     # drizzle-kit migrate
+bun run seed           # idempotent: Company, Monitor, Traveller, Fallback
+bun run sim            # simulate an inbound SMS: bun run sim --from +14035550101 --body START
+bun run dev:tools      # kiri compose --profile dev-tools up -d (Mailpit)
+bun run db:studio      # drizzle-kit studio
 ```
 
-Before saying work is done, run `pnpm typecheck`, `pnpm lint` and `pnpm test`, and report the observed result.
+Always `bun run <script>`: a bare `bun test` starts Bun's own test runner and skips vitest. `bunx vitest run --coverage` runs on Node.
+
+Before saying work is done, run `bun run typecheck`, `bun run lint` and `bun run test`, and report the observed result.
 
 ## Safety invariants
 
@@ -88,7 +94,7 @@ These protect the product promise that someone is watching. A change that weaken
 1. **No silent failure.** A failed send, a failed job or a skipped step must leave a visible record: a `message_log` row with status `failed`, an error log line, or a thrown error. Never swallow.
 2. **Every state change is atomic with its outgoing message.** A transition and the `message_log` row that announces it commit in one transaction (the outbox pattern in `docs/BACKEND.md`).
 3. **Jobs are idempotent and state-checked.** A job re-reads the row, exits if the state moved on, and claims work with a conditional update. Running a job twice sends one message.
-4. **One transition function per entity.** All Journey and Check-in state changes go through it. It rejects edges not in the tables in `docs/BACKEND.md`.
+4. **One transition function per entity.** Journey, Check-in, Approval, Enrolment, outbox message (`message_log.status`) and consent changes all go through `src/server/domain/transitions.ts`. It rejects edges not in the tables in `docs/BACKEND.md`, and a conditional update takes its `where` from the same table.
 5. **No real SMS outside the Twilio gateway.** Dev and tests use `FakeGateway`.
 6. **Time is injected.** Domain and job code take a `Clock`. Never call `Date.now()` or `new Date()` outside the clock module.
 7. **Secrets come from the environment.** Validate at startup. Never log them. Log phone numbers masked to the last four digits.

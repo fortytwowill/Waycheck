@@ -1,8 +1,9 @@
-import { findById, findJourneyParties, transitionCheckIn } from '../../db/repo/check-in';
+import { transitionCheckIn } from '../../db/repo/check-in';
 import { insertOutbound } from '../../db/repo/message-log';
 import type { Deps } from '../../deps';
 import { monitorAlertMissedCheckIn } from '../../domain/messages';
 import { QUEUE_PAYLOADS } from '../queues';
+import { loadCheckInForJob } from '../job-guards';
 
 /**
  * T2 in the Check-in ladder, `SPEC.md` "Escalation ladders": no keypress on the
@@ -22,37 +23,12 @@ export async function runCheckInVoiceWindow(deps: Deps, payload: unknown): Promi
   const log = deps.log.child({ checkInId });
   const now = deps.clock.now();
 
-  const current = await findById(deps.db, checkInId);
-  if (!current) {
-    // Invariant 1: never swallow. A job for a row that does not exist is a bug.
-    throw new Error(`checkin.voice.window: check_in ${checkInId} does not exist`);
-  }
-
-  if (current.state !== 'prompted') {
-    // Answered by text or keypress, or already flagged. Nothing is owed.
-    log.debug('checkin.voice.window: the Check-in is not awaiting an answer', {
-      state: current.state,
-    });
-    return;
-  }
-
-  const parties = await findJourneyParties(deps.db, current.journeyId);
-  if (!parties) {
-    throw new Error(
-      `checkin.voice.window: journey ${current.journeyId} is missing its Company, Traveller or Monitor`,
-    );
-  }
-
-  const { journey, company, traveller } = parties;
-  if (journey.state !== 'underway') {
-    // Same reason as checkin.window: a Journey that arrived or closed before
-    // T2 ran is safe, and paging the Monitor about it would be noise that
-    // trains everybody to ignore alerts.
-    log.debug('checkin.voice.window: the Journey is no longer underway', {
-      state: journey.state,
-    });
-    return;
-  }
+  const loaded = await loadCheckInForJob(deps, 'checkin.voice.window', log, checkInId, 'prompted');
+  if (!loaded) return;
+  const {
+    current,
+    parties: { journey, company, traveller },
+  } = loaded;
   const { startPoint, destination } = journey;
   if (!startPoint || !destination) {
     // A Journey cannot reach `underway` without both, so this is a bug rather

@@ -1,6 +1,7 @@
-import { MAX_JOURNEY_HOURS } from '../config';
-import type { CloseReason } from '../db/schema';
+import { APPROVAL_REASON_SMS_MAX_CHARS, ENROLMENT_LINK_TTL_DAYS, MAX_JOURNEY_HOURS } from '../config';
+import type { CloseReason, DenialCause, FallbackLadder, PersonRole } from '../db/schema';
 import type { DeclarationStep } from './declaration';
+import { ROLE_NAME, withArticle } from './enrolment';
 import { formatWallTime, type TimeErrorCode } from './parse-time';
 
 /**
@@ -13,7 +14,17 @@ import { formatWallTime, type TimeErrorCode } from './parse-time';
  */
 
 /** Why a declaration answer was refused, in the words the hint needs. */
-export type HintReason = TimeErrorCode | 'too_short' | 'too_long' | 'not_yes_or_no';
+export type HintReason =
+  | TimeErrorCode
+  | 'too_short'
+  | 'too_long'
+  | 'not_yes_or_no'
+  | 'not_hours'
+  | 'not_one_to_three'
+  | 'not_one_to_seven'
+  | 'not_one_to_six'
+  | 'other_needs_words'
+  | 'not_yes_no_unsure';
 
 const QUESTIONS: Readonly<Record<DeclarationStep, string>> = {
   start_point: 'Where are you starting from?',
@@ -21,6 +32,18 @@ const QUESTIONS: Readonly<Record<DeclarationStep, string>> = {
   departure: 'What time are you leaving today? For example 14:30 or 3pm.',
   arrival:
     'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
+  hours_slept: 'How many hours did you sleep last night? Reply with a number, for example 7.',
+  physical_condition:
+    'How do you feel physically? Reply with a number. 1 well rested, 2 tired, 3 unwell.',
+  mental_condition:
+    'How do you feel mentally? Reply with a number. 1 calm and focused, 2 a little stressed, 3 very stressed.',
+  weather:
+    'How is the weather along your route, at its worst? Check the forecast if you can. Reply with a number: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other (reply 7 and a few words).',
+  road_conditions:
+    'How are the roads along your route, at their worst? Check 511 or DriveBC if you can. Reply with a number: 1 dry, 2 wet, 3 snow or slush, 4 icy, 5 closure or construction, 6 other (reply 6 and a few words).',
+  night_travel:
+    "Will any part of your Journey be in the dark, before sunrise or after sunset? Check today's sunrise and sunset if you are not sure. Reply YES, NO or UNSURE.",
+  phone_coverage: 'Will you have phone coverage for the whole Journey? Reply YES, NO or UNSURE.',
   hands_free: 'Will you use a hands-free (Bluetooth) device while driving? Reply YES or NO.',
 };
 
@@ -47,6 +70,20 @@ function guidance(step: DeclarationStep, reason: HintReason): string {
       return 'It has to be after you leave.';
     case 'too_long':
       return `A Journey can be at most ${MAX_JOURNEY_HOURS} hours.`;
+    case 'not_hours':
+      return 'Please reply with the hours you slept, from 0 to 24.';
+    case 'not_one_to_three':
+      return 'Please reply 1, 2 or 3.';
+    case 'not_one_to_seven':
+      return 'Please reply with one number from 1 to 7.';
+    case 'not_one_to_six':
+      return 'Please reply with one number from 1 to 6.';
+    case 'other_needs_words':
+      return step === 'road_conditions'
+        ? 'Please reply 6 and a few words, for example 6 gravel section.'
+        : 'Please reply 7 and a few words, for example 7 smoke from fires.';
+    case 'not_yes_no_unsure':
+      return 'Please reply YES, NO or UNSURE.';
     default:
       return '';
   }
@@ -112,6 +149,9 @@ export function journeyClosed(reason: ClosedReason): string {
     not_started:
       'Waycheck: you did not text START, so your Journey is closed and nobody is ' +
       'watching for you. Text JOURNEY to declare a new one.',
+    monitor_closed:
+      'Waycheck: your Journey is closed. Nobody is watching for you now. ' +
+      'Text JOURNEY when you next set off.',
     no_hands_free: declarationBlocked('no_hands_free'),
   };
   return bodies[reason];
@@ -317,4 +357,235 @@ export function startRefusedDegraded(): string {
     'Waycheck: Journeys cannot start while messaging is down. ' +
     'Nobody could be alerted for you. Please try again shortly.'
   );
+}
+
+/** Tells the Monitor their Traveller closed the Journey themselves. */
+export function monitorArrivalNotice(input: {
+  readonly travellerName: string;
+  readonly destination: string;
+  readonly arrivedAt: Date;
+  readonly zone: string;
+}): string {
+  return (
+    `Waycheck: ${input.travellerName} arrived at ${input.destination} at ` +
+    `${formatWallTime(input.arrivedAt, input.zone)}. The Journey is closed.`
+  );
+}
+
+export function arrivalExtended(input: {
+  readonly newArrival: Date;
+  readonly checkInTimes: readonly Date[];
+  readonly zone: string;
+}): string {
+  const checkIns =
+    input.checkInTimes.length > 0
+      ? ` Check-ins at ${input.checkInTimes.map((t) => formatWallTime(t, input.zone)).join(', ')}. Reply OK to each.`
+      : '';
+  return (
+    `Waycheck: your expected arrival is now ${formatWallTime(input.newArrival, input.zone)}.` +
+    `${checkIns} Reply ARRIVED when you arrive.`
+  );
+}
+
+function cutReason(reason: string): string {
+  return reason.length > APPROVAL_REASON_SMS_MAX_CHARS
+    ? `${reason.slice(0, APPROVAL_REASON_SMS_MAX_CHARS - 1)}…`
+    : reason;
+}
+
+export function approvalRequest(input: {
+  readonly requesterName: string;
+  readonly travellerName: string;
+  readonly destination: string;
+  readonly newArrival: Date;
+  readonly riskScore: number | null;
+  readonly threshold: number;
+  readonly reason: string;
+  readonly zone: string;
+}): string {
+  return (
+    `Waycheck APPROVAL: ${input.requesterName} extended ${input.travellerName}'s Journey to ` +
+    `${input.destination} until ${formatWallTime(input.newArrival, input.zone)}. ` +
+    `Risk Score is now ${input.riskScore ?? 'unknown'}, above the threshold of ${input.threshold}. ` +
+    `Reason: ${cutReason(input.reason)}. Reply YES to approve or NO to deny.`
+  );
+}
+
+export function approvalReprompt(input: {
+  readonly travellerName: string;
+  readonly newArrival: Date;
+  readonly zone: string;
+}): string {
+  return (
+    `Waycheck: reply YES to approve ${input.travellerName}'s extension to ` +
+    `${formatWallTime(input.newArrival, input.zone)}, or NO to deny it.`
+  );
+}
+
+export function approvalAnswerAck(input: {
+  readonly approved: boolean;
+  readonly travellerName: string;
+  readonly newArrival: Date;
+  readonly zone: string;
+  readonly monitorName: string;
+}): string {
+  const time = formatWallTime(input.newArrival, input.zone);
+  return input.approved
+    ? `Waycheck: thanks, ${input.travellerName}'s extension to ${time} is approved.`
+    : `Waycheck: noted, ${input.travellerName}'s extension to ${time} is not approved. ` +
+        `Their Monitor ${input.monitorName} will call them.`;
+}
+
+export function monitorExtensionApproved(input: {
+  readonly approverName: string;
+  readonly travellerName: string;
+  readonly newArrival: Date;
+  readonly zone: string;
+}): string {
+  return (
+    `Waycheck: ${input.approverName} approved ${input.travellerName}'s extension to ` +
+    `${formatWallTime(input.newArrival, input.zone)}.`
+  );
+}
+
+export function monitorAlertExtensionDenied(input: {
+  readonly cause: DenialCause;
+  readonly approverName: string | null;
+  readonly travellerName: string;
+  readonly travellerPhone: string;
+  readonly newArrival: Date;
+  readonly zone: string;
+}): string {
+  const time = formatWallTime(input.newArrival, input.zone);
+  const call = `Please call ${input.travellerPhone}.`;
+  switch (input.cause) {
+    case 'approver_no':
+      return `Waycheck ALERT: ${input.approverName ?? 'An Approver'} did not approve ${input.travellerName}'s extension to ${time}. ${call}`;
+    case 'timeout':
+      return `Waycheck ALERT: no Approver answered about ${input.travellerName}'s extension to ${time}, so it is not approved. ${call}`;
+    case 'no_approver':
+      return `Waycheck ALERT: ${input.travellerName}'s extension to ${time} needs Approval, but no Approver is set up, so it is not approved. ${call}`;
+  }
+}
+
+export function enrolmentInvitationText(input: {
+  readonly companyName: string;
+  readonly url: string;
+  readonly role: PersonRole;
+}): string {
+  const tail = `Fill in your details here: ${input.url} The link works for ${ENROLMENT_LINK_TTL_DAYS} days.`;
+  switch (input.role) {
+    case 'traveller':
+      return `Waycheck: ${input.companyName} invites you to enrol for Journey check-ins. ${tail}`;
+    case 'monitor':
+      return `Waycheck: ${input.companyName} invites you to be a Monitor, the person Waycheck alerts when a Traveller misses a Check-in. ${tail}`;
+    case 'approver':
+      return `Waycheck: ${input.companyName} invites you to be an Approver, the person who decides on higher-risk Journeys. ${tail}`;
+  }
+}
+
+export function enrolmentInvitationEmail(input: {
+  readonly companyName: string;
+  readonly url: string;
+  readonly role: PersonRole;
+}): EmailBody {
+  if (input.role === 'traveller') {
+    return {
+      subject: `Enrol with Waycheck for ${input.companyName}`,
+      text: `${input.companyName} uses Waycheck to check on its people while they drive.\n\nFill in your details and your emergency contact here:\n\n${input.url}\n\nThe link works for ${ENROLMENT_LINK_TTL_DAYS} days. Your Admin reviews what you send before you can start a Journey.`,
+    };
+  }
+  return {
+    subject: `Become a Waycheck ${ROLE_NAME[input.role]} for ${input.companyName}`,
+    text: `${input.companyName} uses Waycheck to check on its people while they drive, and invites you to be ${withArticle(input.role)}.\n\nRead what the role asks of you and fill in your details here:\n\n${input.url}\n\nThe link works for ${ENROLMENT_LINK_TTL_DAYS} days. Your Admin reviews what you send before you are added.`,
+  };
+}
+
+export function enrolmentSubmittedEmail(input: {
+  readonly personName: string;
+  readonly companyName: string;
+  readonly reviewUrl: string;
+}): EmailBody {
+  return {
+    subject: `${input.personName} sent their Waycheck enrolment`,
+    text: `${input.personName} filled in their Waycheck enrolment for ${input.companyName}. Review and approve it here:\n\n${input.reviewUrl}`,
+  };
+}
+
+export function contactWelcomeText(input: {
+  readonly personName: string;
+  readonly companyName: string;
+  readonly role: FallbackLadder;
+  readonly signInUrl: string;
+}): string {
+  const { personName, companyName, signInUrl } = input;
+  if (input.role === 'monitor') {
+    return `Waycheck: welcome, ${personName}. ${companyName} has added you as a Monitor. If a Traveller misses a Check-in or does not arrive, Waycheck texts you, then calls. Call the Traveller straight away. Sign in to the Console at ${signInUrl}`;
+  }
+  return `Waycheck: welcome, ${personName}. ${companyName} has added you as an Approver. When a Journey needs your Approval, Waycheck texts you: reply YES or NO. Sign in to the Console at ${signInUrl}`;
+}
+
+export function contactWelcomeEmail(input: {
+  readonly personName: string;
+  readonly companyName: string;
+  readonly role: FallbackLadder;
+  readonly signInUrl: string;
+  readonly email: string;
+}): EmailBody {
+  const { personName, companyName, signInUrl, email } = input;
+  const duties =
+    input.role === 'monitor'
+      ? [
+          `${companyName} has added you as a Monitor on Waycheck.`,
+          '',
+          'What you do:',
+          '1. If a Traveller misses a Check-in or does not confirm their Arrival, Waycheck texts you an alert, then calls you.',
+          "2. Call the Traveller straight away. Their emergency contact is on the Journey's Timeline in the Console.",
+          '3. Once you have reached them, close the Journey or add time on the Live Board, with a short note.',
+          '4. If you do not answer, Waycheck tries the next person on the Monitor list, so tell your Admin when you cannot cover.',
+        ]
+      : [
+          `${companyName} has added you as an Approver on Waycheck.`,
+          '',
+          'What you do:',
+          "1. When added time pushes a Journey's Risk Score above the threshold, Waycheck texts you to ask for your Approval.",
+          "2. Reply YES to approve or NO to refuse. You can read the Traveller's risk evaluation on the Live Board first.",
+          '3. If you do not answer in time, Waycheck asks the next Approver, and refuses the request if nobody answers. The Monitor is told either way.',
+        ];
+  return {
+    subject: `You are a Waycheck ${ROLE_NAME[input.role]} for ${companyName}`,
+    text: [`Hi ${personName},`, '', ...duties, '', `Sign in to the Console with ${email}: ${signInUrl}`].join('\n'),
+  };
+}
+
+export function travellerWelcomeText(input: {
+  readonly travellerName: string;
+  readonly companyName: string;
+  readonly smsNumber: string;
+}): string {
+  return `Waycheck: welcome, ${input.travellerName}. ${input.companyName} has approved you. Before you drive, text JOURNEY to ${input.smsNumber} and answer the questions. Text START when you leave, OK at each Check-in and ARRIVED when you get there.`;
+}
+
+export function travellerWelcomeEmail(input: {
+  readonly travellerName: string;
+  readonly companyName: string;
+  readonly smsNumber: string;
+}): EmailBody {
+  return {
+    subject: 'You are approved for Waycheck',
+    text: [
+      `Hi ${input.travellerName},`,
+      '',
+      `${input.companyName} has approved you for Waycheck. Waycheck checks on you by text while you drive, and alerts your Monitor if you do not answer.`,
+      '',
+      'How to use it:',
+      `1. Before you set off, text JOURNEY to ${input.smsNumber}. Answer each question with a short reply.`,
+      '2. Text START when you leave.',
+      '3. Reply OK to each Check-in text. If you miss one, Waycheck calls you; press any key to answer.',
+      '4. Text ARRIVED when you get there.',
+      '5. Text CANCEL before you start if your plans change.',
+      '',
+      'Never text while driving. Pull over somewhere safe to reply.',
+    ].join('\n'),
+  };
 }

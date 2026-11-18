@@ -1,9 +1,0 @@
-# pnpm 11 reads build-script approval from here, not from package.json.
-# Only these packages may run install scripts; everything else is blocked.
-# esbuild needs its postinstall to link the platform binary that Vite, and so
-# Vitest, runs the test suite through.
-allowBuilds:
-  esbuild: true
-  protobufjs: true
-minimumReleaseAgeExclude:
-  - twilio@6.3.0
