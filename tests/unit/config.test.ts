@@ -107,4 +107,27 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...baseEnv, OPERATOR_EMAIL: 'ops@localhost' })).toThrow(/OPERATOR_EMAIL/);
     expect(loadConfig({ ...baseEnv, OPERATOR_EMAIL: ' Ops@Example.com ' }).operatorEmail).toBe('Ops@Example.com');
   });
+
+  // protects: the installer's own Sentry project receiving errors, and nothing
+  // being configured when the installer opted out
+  // fails_when: the DSN is dropped, or an unset one becomes an empty string
+  // no_claim: does not prove the SDK accepts every DSN this pattern passes
+  it('keeps an unset SENTRY_DSN undefined and a set one verbatim', () => {
+    expect(loadConfig(baseEnv).sentryDsn).toBeUndefined();
+    expect(
+      loadConfig({ ...baseEnv, SENTRY_DSN: 'https://abc123@o1.ingest.sentry.io/42' }).sentryDsn,
+    ).toBe('https://abc123@o1.ingest.sentry.io/42');
+  });
+
+  // protects: a value the SDK itself would ignore fails at startup instead
+  // fails_when: a malformed DSN boots the process and reporting silently dies
+  // no_claim: none beyond protects
+  it.each([
+    'not-a-dsn',
+    '',
+    'https://o1.ingest.sentry.io/42',
+    'https://abc123@o1.ingest.sentry.io/project',
+  ])('rejects %o as SENTRY_DSN', (bad) => {
+    expect(() => loadConfig({ ...baseEnv, SENTRY_DSN: bad })).toThrow(/SENTRY_DSN must look like/);
+  });
 });

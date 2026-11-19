@@ -1,5 +1,6 @@
 import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
+import { startErrorReporting } from './server/error-reporting';
 import { getDb } from './server/db/client';
 import { findFirstSentryDsnEncrypted } from './server/db/repo/credential';
 import { openCredential } from './server/crypto/credentials';
@@ -27,6 +28,7 @@ async function main(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
   startTracing('worker');
   const config = getConfig();
+
   const { db, close } = getDb(config.databaseUrl);
 
   // The Company's own DSN (Settings page) wins over SENTRY_DSN. A failed read

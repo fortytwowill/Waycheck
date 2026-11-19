@@ -3,7 +3,10 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   // The server bundle talks to Postgres through the `postgres` driver, which is
   // a native-ish socket client and must never be traced into the edge runtime.
-  serverExternalPackages: ['postgres'],
+  // The Sentry SDK must likewise be loaded from node_modules, never bundled:
+  // its @sentry/server-runtime-injection dependency patches module loading,
+  // which only works unpackaged.
+  serverExternalPackages: ['postgres', '@sentry/node'],
   // The Console is reached over Tailscale during development; without this the
   // dev HMR websocket blocks the cross-origin request from that origin.
   allowedDevOrigins: ['100.96.105.10'],

@@ -9,7 +9,12 @@
  *
  * This is the only module allowed to write to the console; an eslint rule
  * enforces that everywhere else.
+ *
+ * An error-level record is also handed to error-reporting.ts, so an installer
+ * with SENTRY_DSN set sees the same failures in their own Sentry project.
  */
+
+import { reportError } from './error-reporting';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -119,13 +124,15 @@ export function createLogger(options: LoggerOptions, bound: LogFields = {}): Log
     if (LEVEL_ORDER[level] < threshold) {
       return;
     }
-    const record = {
-      time: options.now().toISOString(),
-      level,
-      msg: message,
-      ...redactFields({ ...bound, ...(fields ?? {}) }),
-    };
-    sink(JSON.stringify(record));
+    const merged = { ...bound, ...(fields ?? {}) };
+    const redacted = redactFields(merged);
+    sink(JSON.stringify({ time: options.now().toISOString(), level, msg: message, ...redacted }));
+
+    if (level === 'error') {
+      // The Error itself carries the stack trace; everything else travels redacted.
+      const cause = Object.values(merged).find((value) => value instanceof Error);
+      reportError(cause ?? message, { msg: message, ...redacted });
+    }
   };
 
   return {

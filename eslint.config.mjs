@@ -52,13 +52,16 @@ const eslintConfig = defineConfig([
     // Invariant: pg-boss is reachable only from the job runner, so handlers
     // stay plain functions a test can call directly.
     files: ['src/**/*.ts', 'src/**/*.tsx', 'app/**/*.ts', 'app/**/*.tsx', 'scripts/**/*.ts'],
-    // The three files each invariant names as the only permitted importer:
-    // boss.ts for pg-boss (invariant 3), and the two gateway files for twilio
-    // (invariant 5). Everything else takes a port.
+    // The four files each invariant names as the only permitted importer:
+    // boss.ts for pg-boss (invariant 3), the two gateway files for twilio
+    // (invariant 5), and error-reporting.ts for the Sentry SDK (invariant 7:
+    // telemetry, like the log, masks and redacts before anything leaves).
+    // Everything else takes a port.
     ignores: [
       'src/server/jobs/boss.ts',
       'src/server/gateway/twilio-gateway.ts',
       'src/server/gateway/twilio-signature.ts',
+      'src/server/error-reporting.ts',
     ],
     rules: {
       'no-restricted-imports': [
@@ -72,6 +75,13 @@ const eslintConfig = defineConfig([
             {
               name: 'pg-boss',
               message: 'Only src/server/jobs/boss.ts may import pg-boss. Handlers take an Enqueue port instead.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@sentry/*'],
+              message:
+                'Only src/server/error-reporting.ts may import the Sentry SDK. Call reportError, or log at error level.',
             },
           ],
         },

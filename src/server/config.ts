@@ -22,6 +22,9 @@ const secondsSchema = z.coerce
   .int({ error: 'must be a whole number of seconds' })
   .positive({ error: 'must be greater than zero' });
 
+/** Mirrors the Sentry SDK's own DSN rule, so a value it would ignore fails here instead. */
+const SENTRY_DSN_PATTERN = /^https?:\/\/\w+(:\w*)?@[\w.-]+(:\d+)?\/(.+\/)?\d+$/;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).optional(),
   /** Better Auth signing secret. Required in production; dev gets a per-boot random. */
@@ -88,6 +91,14 @@ const envSchema = z.object({
     .string()
     .trim()
     .pipe(z.email({ error: 'must be an email address with a domain, e.g. ops@example.com' }))
+    .optional(),
+  /**
+   * Optional Sentry DSN. Unset means the error reporter never starts and
+   * nothing leaves the machine. See docs/adr/0013.
+   */
+  SENTRY_DSN: z
+    .string()
+    .regex(SENTRY_DSN_PATTERN, { error: 'must look like https://<key>@<host>/<project-id>' })
     .optional(),
 });
 
@@ -300,6 +311,7 @@ export interface Config {
   readonly smtpPassword: string | undefined;
   readonly mailFrom: string;
   readonly operatorEmail: string | undefined;
+  readonly sentryDsn: string | undefined;
 }
 
 export class ConfigError extends Error {
@@ -388,6 +400,7 @@ export function loadConfig(env: RawEnv): Config {
     smtpPassword: value.SMTP_PASSWORD,
     mailFrom: value.MAIL_FROM ?? MAIL_DEFAULTS.MAIL_FROM,
     operatorEmail: value.OPERATOR_EMAIL,
+    sentryDsn: value.SENTRY_DSN,
     betterAuthSecret: value.BETTER_AUTH_SECRET,
     credentialsKey: value.WAYCHECK_CREDENTIALS_KEY,
   };

@@ -1,3 +1,5 @@
+import type { Instrumentation } from 'next';
+
 /**
  * Next.js runs `register` once, before the first request: the `web` process's
  * equivalent of the worker's boot.
@@ -80,3 +82,25 @@ export async function register(): Promise<void> {
     }
   }
 }
+
+/**
+ * Next.js calls this for every error it catches while serving a request.
+ * Only the route pattern is passed on: the real path, its query string and
+ * the headers can carry sign-in and enrolment tokens.
+ */
+export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+
+  // Dynamic import, like register: the file is compiled for the edge runtime
+  // too, which must not pull server modules into its bundle.
+  const { reportError } = await import('./src/server/error-reporting');
+  reportError(error, {
+    msg: 'web: a request failed',
+    method: request.method,
+    routePath: context.routePath,
+    routeType: context.routeType,
+    ...(typeof error === 'object' && error !== null && 'digest' in error
+      ? { digest: String(error.digest) }
+      : {}),
+  });
+};
