@@ -120,6 +120,7 @@ function post(
   const request = new Request(`http://localhost/api/console/journeys/${journeyId}/x`, {
     method: 'POST',
     headers: {
+      origin: 'http://localhost',
       'content-type': 'application/json',
       ...(token ? { cookie: `better-auth.session_token=${token}` } : {}),
     },

@@ -129,6 +129,7 @@ for Better Auth and the role model rather than being served first.
 - All UI strings will live in `src/strings.ts`, which the console child issue creates; there is no UI copy to hold yet. SMS copy already lives in `src/server/domain/messages.ts`. English only for now, Canadian spelling.
 - Server components fetch data on the server. Client components call route handlers, never the database.
 - Check roles on the server with Better Auth `hasPermission` before returning data. Hiding a button is not access control.
+- Every Console API route runs `consoleGate` (`src/server/console/api.ts`). A request that is not GET, HEAD or OPTIONS must carry an `Origin` (or, failing that, a `Referer`) matching the Console's own origin or `PUBLIC_BASE_URL`; a missing, `null` or other origin gets 403 `cross_origin`. The session cookie is `SameSite=Lax`, which does not stop a page on a sibling origin of the same site. `readJson` also refuses a body that is not `application/json` with 415, so a cross-origin page cannot dodge the browser's preflight with `text/plain`. Client code must therefore send `Content-Type: application/json` and let the browser add `Origin`; `sendJson` already does.
 - Forms use `@mantine/form` with the same zod schema as the route handler.
 - Credentials are write-only in the UI: show "Saved" and a Replace button, never the value.
 - Accessibility: every control has a label, the focus order follows the visual order, colour is never the only signal (flags also carry an icon and text).
