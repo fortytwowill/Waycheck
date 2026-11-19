@@ -920,6 +920,8 @@ export const companyCredential = pgTable('company_credential', {
   roadBcEnabled: boolean('road_bc_enabled').notNull().default(false),
   /** Company-owned Resend key for mail sent on the Company's behalf (ADR 0010). */
   resendApiKeyEncrypted: text('resend_api_key_encrypted'),
+  /** Company-owned Sentry DSN for its own error reporting, sealed like the other keys. */
+  sentryDsnEncrypted: text('sentry_dsn_encrypted'),
   resendFrom: text('resend_from'),
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),

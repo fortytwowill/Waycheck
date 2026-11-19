@@ -18,3 +18,9 @@ export function emailSummary(row: CompanyCredential | undefined) {
     from: row?.resendFrom ?? null,
   };
 }
+
+export function sentrySummary(row: CompanyCredential | undefined) {
+  return {
+    configured: Boolean(row?.sentryDsnEncrypted),
+  };
+}

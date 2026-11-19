@@ -36,6 +36,24 @@ export async function register(): Promise<void> {
     { process: 'web' },
   );
 
+  const { startErrorReporting } = await import('./src/server/error-reporting');
+  // The Company's own DSN (Settings page) wins over SENTRY_DSN. The database
+  // may not be reachable while a dev server is starting: telemetry then falls
+  // back to the environment instead of blocking boot.
+  let companyDsn: string | undefined;
+  try {
+    // Dynamic imports like the rest of register: this file is also compiled
+    // for the edge runtime, which must not bundle server-only modules.
+    const { findFirstSentryDsnEncrypted } = await import('./src/server/db/repo/credential');
+    const { openCredential } = await import('./src/server/crypto/credentials');
+    const sealed = await findFirstSentryDsnEncrypted(getDb(config.databaseUrl).db);
+    companyDsn = sealed ? openCredential(config, sealed) : undefined;
+  } catch {
+    companyDsn = undefined;
+  }
+  // No-op unless a DSN is available (the Company's own or SENTRY_DSN).
+  startErrorReporting(config, 'web', companyDsn);
+
   // Kiri's port forwarding can take a few seconds to stabilise after a VM
   // restart. Retry briefly rather than crashing the whole dev server on a
   // transient ECONNREFUSED; the guard itself still fails closed on mismatch.

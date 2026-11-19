@@ -1,0 +1,1 @@
+ALTER TABLE "company_credential" ADD COLUMN "sentry_dsn_encrypted" text;
