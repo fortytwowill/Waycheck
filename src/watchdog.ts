@@ -1,5 +1,6 @@
 import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
+import { startErrorReporting } from './server/error-reporting';
 import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
 import { createLogger } from './server/log';
@@ -38,6 +39,9 @@ async function main(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
   startTracing('watchdog');
   const config = getConfig();
+
+  // No-op unless SENTRY_DSN is set (.env.example).
+  startErrorReporting(config, 'watchdog');
   const { db, close } = getDb(config.databaseUrl);
   const log = createLogger(
     { level: config.logLevel, now: () => systemClock.now() },

@@ -11,3 +11,8 @@ import { existsSync } from 'node:fs';
 if (existsSync('.env')) {
   process.loadEnvFile('.env');
 }
+
+// Error reporting is never live in tests: a DSN in a developer's own .env or
+// shell must not receive test noise. Tests that exercise the reporter pass a
+// loopback DSN to it directly.
+delete process.env.SENTRY_DSN;

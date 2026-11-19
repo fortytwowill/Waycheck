@@ -1,6 +1,9 @@
 import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
+import { startErrorReporting } from './server/error-reporting';
 import { getDb } from './server/db/client';
+import { findFirstSentryDsnEncrypted } from './server/db/repo/credential';
+import { openCredential } from './server/crypto/credentials';
 import { recordBeat, WORKER_PROCESS } from './server/db/repo/watchdog';
 import type { Deps } from './server/deps';
 import { createGateway } from './server/gateway/create-gateway';
@@ -25,7 +28,20 @@ async function main(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
   startTracing('worker');
   const config = getConfig();
+
   const { db, close } = getDb(config.databaseUrl);
+
+  // The Company's own DSN (Settings page) wins over SENTRY_DSN. A failed read
+  // falls back to the environment: a worker that cannot read it still boots.
+  let companyDsn: string | undefined;
+  try {
+    const sealed = await findFirstSentryDsnEncrypted(db);
+    companyDsn = sealed ? openCredential(config, sealed) : undefined;
+  } catch {
+    companyDsn = undefined;
+  }
+  // No-op unless a DSN is available (the Company's own or SENTRY_DSN).
+  startErrorReporting(config, 'worker', companyDsn);
   const log = createLogger(
     { level: config.logLevel, now: () => systemClock.now() },
     { process: 'worker' },

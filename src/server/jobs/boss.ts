@@ -27,6 +27,22 @@ export type JobHandler = (payload: unknown) => Promise<void>;
 
 export type HandlerRegistry = Readonly<Record<QueueName, JobHandler>>;
 
+/**
+ * Invariant 1: pg-boss records a handler's throw in its own table and
+ * retries, but nothing reads that table. The log line is what an operator,
+ * and the error reporter, sees.
+ */
+export function loggingFailures(queue: QueueName, handler: JobHandler, log: Logger): JobHandler {
+  return async (payload) => {
+    try {
+      await handler(payload);
+    } catch (error: unknown) {
+      log.error('job failed', { queue, error });
+      throw error;
+    }
+  };
+}
+
 export interface BossHandle {
   /** Queues a job. Passed to handlers as `deps.enqueue`. */
   readonly enqueue: Enqueue;
@@ -94,7 +110,7 @@ export async function startBoss(options: StartBossOptions): Promise<BossHandle> 
     enqueue,
     work: async (registry) => {
       for (const queue of QUEUE_NAMES) {
-        const handler = registry[queue];
+        const handler = loggingFailures(queue, registry[queue], options.log);
         // One job per fetch: the handlers are short, and a batch would let one
         // unexpected throw abandon the other jobs it was fetched with.
         await boss.work<unknown>(queue, { batchSize: 1 }, async (jobs) => {

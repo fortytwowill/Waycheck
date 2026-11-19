@@ -31,6 +31,7 @@ app container gets it through `env_file`.
 | `MAIL_FROM` | sender address on a domain verified in Resend |
 | `PUBLIC_BASE_URL` | the HTTPS address users reach |
 | `DEADMAN_URL` | external dead-man ping; the Watchdog warns when unset |
+| `SENTRY_DSN` | optional: the DSN of your own Sentry project. Errors from `web`, `worker` and `watchdog` are reported there; unset sends nothing |
 | `SMS_PROVIDER` | `fake` until Twilio is wired and reviewed |
 
 `NODE_ENV=production` and `DEV_TOOLS_ENABLED=false` are set in the compose file

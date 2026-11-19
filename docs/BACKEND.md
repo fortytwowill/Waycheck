@@ -39,6 +39,7 @@ src/server/
   outbox.ts            the outbox pair: queueText collects a pending row's send job, enqueueAll hands the jobs over after the commit
   tz-guard.ts          refuses to start when two processes disagree on an offset
   tracing.ts           env-gated OpenTelemetry spans (job, gateway, mailer, watchdog)
+  error-reporting.ts   env-gated Sentry reporting (error log lines, request errors, worker and Watchdog crashes)
   db/
     schema.ts          Drizzle tables (see DATABASE.md)
     client.ts          postgres client factory
