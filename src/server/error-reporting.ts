@@ -67,17 +67,14 @@ export function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
 }
 
 /**
- * Starts reporting for one process. A no-op without a DSN (the Company's own
- * via `dsnOverride`, else `SENTRY_DSN`), and idempotent per process: Next.js
- * re-runs `register` on hot reload.
+ * Starts reporting for one process from the operator's environment DSN, and is
+ * idempotent per process: Next.js re-runs `register` on hot reload.
  */
 export function startErrorReporting(
   config: Pick<Config, 'sentryDsn' | 'nodeEnv'>,
   processName: ReportingProcess,
-  // A Company's own DSN (Settings page) wins over the platform's env var.
-  dsnOverride?: string,
 ): void {
-  const dsn = dsnOverride ?? config.sentryDsn;
+  const dsn = config.sentryDsn;
   if (!dsn || Sentry.getClient()) {
     return;
   }

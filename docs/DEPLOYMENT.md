@@ -30,14 +30,24 @@ app container gets it through `env_file`.
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` | Resend: `smtp.resend.com`, `465`, `true`, `resend`, the API key (ADR 0009) |
 | `MAIL_FROM` | sender address on a domain verified in Resend |
 | `PUBLIC_BASE_URL` | the HTTPS address users reach |
+| `BUG_REPORT_PROXY_SECRET` | at least 32 random characters; generate with `openssl rand -hex 32`, shared with the HTTPS proxy |
 | `DEADMAN_URL` | external dead-man ping; the Watchdog warns when unset |
 | `SENTRY_DSN` | optional: the DSN of your own Sentry project. Errors from `web`, `worker` and `watchdog` are reported there; unset sends nothing |
 | `SMS_PROVIDER` | `fake` until Twilio is wired and reviewed |
 
 `NODE_ENV=production` and `DEV_TOOLS_ENABLED=false` are set in the compose file
-and cannot be overridden from the env file. `web` publishes port 3000 on
-`127.0.0.1` only (`WEB_PORT` changes the host port); whatever terminates HTTPS on
-the host forwards to it.
+and cannot be overridden by the env file. The web service publishes port 3000 on
+`127.0.0.1` only (`WEB_PORT` changes host port); whatever terminates HTTPS on
+the host forwards to it. Generate `BUG_REPORT_PROXY_SECRET` with
+`openssl rand -hex 32` and configure that same value in the web environment
+and the HTTPS proxy's secret store. For every bug-report request, the proxy
+must overwrite `X-Real-IP` with the connecting client's address and overwrite
+`X-Waycheck-Proxy-Secret` with the shared secret; never pass either
+client-supplied header through. Production rejects missing or incorrect proxy
+secrets and refuses to start without the configured secret. Local development
+without that secret stores the IP as `unknown` rather than trusting the
+client-supplied address. Next.js does not expose the network peer address in a
+Route Handler, so it cannot safely derive the IP itself.
 
 ## Build
 

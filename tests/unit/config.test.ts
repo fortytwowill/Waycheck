@@ -39,6 +39,15 @@ describe('loadConfig', () => {
     expect(config.nodeEnv).toBe('development');
   });
 
+  // protects: credential encryption can read the configured key
+  // fails_when: loadConfig drops WAYCHECK_CREDENTIALS_KEY
+  // no_claim: does not prove encryption round-trips
+  it('keeps the configured credential key', () => {
+    expect(
+      loadConfig({ ...baseEnv, WAYCHECK_CREDENTIALS_KEY: '0123456789abcdef' }).credentialsKey,
+    ).toBe('0123456789abcdef');
+  });
+
   // protects: an operator can shorten a timer to test a timeout by hand
   // fails_when: the environment value is ignored and the default wins
   // no_claim: does not cover the non-overridable constants, which take no env value
@@ -98,6 +107,19 @@ describe('loadConfig', () => {
   // no_claim: none beyond protects
   it('rejects an unrecognised NODE_ENV', () => {
     expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'prod' })).toThrow(ConfigError);
+  });
+
+  it('requires the trusted proxy secret in production', () => {
+    expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'production' })).toThrow(
+      /BUG_REPORT_PROXY_SECRET is required/,
+    );
+    expect(
+      loadConfig({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        BUG_REPORT_PROXY_SECRET: 'a'.repeat(32),
+      }).bugReportProxySecret,
+    ).toBe('a'.repeat(32));
   });
 
   // protects: the platform operator being able to sign in with the configured address

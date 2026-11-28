@@ -169,6 +169,13 @@
       "when": 1795118532608,
       "tag": "0023_fast_reptil",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795817540730,
+      "tag": "0024_remove_company_sentry_dsn",
+      "breakpoints": true
     }
   ]
 }

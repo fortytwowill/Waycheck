@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { magicLink, organization } from 'better-auth/plugins';
+import { magicLink } from 'better-auth/plugins';
 
 import type { Config } from './config';
 import { getDb } from './db/client';
@@ -61,9 +61,6 @@ export function createAuth(config: Config, mailer: Mailer, log: Logger) {
         session: schema.authSession,
         account: schema.authAccount,
         verification: schema.authVerification,
-        organization: schema.authOrganization,
-        member: schema.authMember,
-        invitation: schema.authInvitation,
       },
     }),
     emailVerification: {
@@ -72,8 +69,6 @@ export function createAuth(config: Config, mailer: Mailer, log: Logger) {
       autoSignInAfterVerification: true,
     },
     plugins: [
-      // Waycheck has one managing role; nothing Better Auth creates may bring `owner` back.
-      organization({ creatorRole: 'admin' }),
       magicLink({
         sendMagicLink: async ({ email, url }) => {
           log.info('sign-in link emailed', { email });

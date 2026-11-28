@@ -20,7 +20,6 @@ import { GET as settingsGet, PUT as credentialsPut } from '../../app/api/console
 import { PATCH as fallbackReorder, DELETE as fallbackRemove } from '../../app/api/console/contacts/route';
 import { PUT as watchdogPut } from '../../app/api/console/settings/watchdog/route';
 import { PUT as emailPut } from '../../app/api/console/settings/email/route';
-import { PUT as sentryPut } from '../../app/api/console/settings/sentry/route';
 import { PUT as sourcesPut } from '../../app/api/console/settings/sources/route';
 import { POST as testPost } from '../../app/api/console/settings/test/route';
 import { createHarness, seedFixture, testDbUrl, truncateAll, type Harness } from './support/harness';
@@ -510,45 +509,6 @@ describe('Company email (Resend)', () => {
   });
 });
 
-describe('Company Sentry DSN', () => {
-  const DSN = 'https://abc123def456abc123def456abc123de@o1.ingest.sentry.io/42';
-
-  function sentryRequest(body: unknown, token: string = adminToken): Request {
-    return new Request('http://localhost/api/console/settings/sentry', {
-      method: 'PUT',
-      headers: {
-        origin: 'http://localhost',
-        cookie: `better-auth.session_token=${token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  }
-
-  it('refuses a DSN that does not look like one', async () => {
-    const response = await sentryPut(sentryRequest({ sentryDsn: 'https://o1.ingest.sentry.io/42' }));
-    expect(response.status).toBe(400);
-  });
-
-  it('stores the DSN sealed, and the page data says configured but never renders it', async () => {
-    const saved = await sentryPut(sentryRequest({ sentryDsn: DSN }));
-    expect(saved.status).toBe(200);
-
-    const [row] = await harness.db.select().from(companyCredential);
-    expect(row?.sentryDsnEncrypted).not.toBe(DSN);
-    expect(openCredential(getConfig(), row?.sentryDsnEncrypted ?? '')).toBe(DSN);
-
-    const raw = await (await settingsGet(settingsRequest('GET'))).text();
-    expect(raw).not.toContain(DSN);
-    const parsed = JSON.parse(raw) as { sentry: { configured: boolean } };
-    expect(parsed.sentry).toEqual({ configured: true });
-  });
-
-  it('refuses a Monitor', async () => {
-    const token = await monitorSession();
-    expect((await sentryPut(sentryRequest({ sentryDsn: DSN }, token))).status).toBe(403);
-  });
-});
 
 describe('Watchdog interval', () => {
   function watchdogRequest(body: unknown): Request {

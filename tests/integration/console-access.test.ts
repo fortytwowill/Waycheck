@@ -1,3 +1,4 @@
+import { POST as authPost } from '../../app/api/auth/[...all]/route';
 import { z } from 'zod';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -366,5 +367,18 @@ describe('the Live Board refresh (POST)', () => {
 
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ reason: 'cross_origin' });
+  });
+});
+
+describe('organization-management API exposure', () => {
+  it('does not expose Better Auth organization creation to self-registered users', async () => {
+    const response = await authPost(
+      new Request('http://localhost/api/auth/organization/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Unapproved', slug: 'unapproved' }),
+      }),
+    );
+    expect(response.status).toBe(404);
   });
 });

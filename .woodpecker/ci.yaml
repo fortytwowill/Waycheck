@@ -1,0 +1,33 @@
+labels:
+  type: container
+when:
+  - event: [push, manual]
+services:
+  - name: postgres
+    image: postgres:16.15-alpine
+    environment:
+      POSTGRES_USER: waycheck
+      POSTGRES_PASSWORD: waycheck
+      POSTGRES_DB: waycheck_test
+steps:
+  - name: wait-db
+    image: postgres:16.15-alpine
+    commands:
+      - until pg_isready -h postgres -U waycheck -d waycheck_test; do sleep 1; done
+  - name: gates
+    image: node:22-bookworm
+    environment:
+      CI: "true"
+      NODE_ENV: test
+      DATABASE_URL: postgres://waycheck:waycheck@postgres:5432/waycheck_test
+      DATABASE_URL_TEST: postgres://waycheck:waycheck@postgres:5432/waycheck_test
+      DEV_TOOLS_ENABLED: "false"
+    commands:
+      - npm install -g bun@1.4.4
+      - bun install --frozen-lockfile
+      - bun run db:migrate
+      - bun run typecheck
+      - bun run lint
+      - bun run test
+      - bunx vitest run --coverage
+      - NODE_ENV=production bun run build

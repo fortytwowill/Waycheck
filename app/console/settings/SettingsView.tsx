@@ -9,7 +9,6 @@ import { ConsoleHeader } from '@/components/console-header';
 import { ContactListCard } from './ContactListCard';
 import { EmailCard } from './EmailCard';
 import { MessagingCard } from './MessagingCard';
-import { SentryCard } from './SentryCard';
 import { ServicesCard } from './ServicesCard';
 import { WatchdogCard } from './WatchdogCard';
 import type { SettingsJson } from './types';
@@ -86,7 +85,6 @@ export function SettingsView() {
 
           <EmailCard key={`${String(data.email.configured)}:${data.email.from ?? ''}`} email={data.email} onSaved={load} />
 
-          <SentryCard key={String(data.sentry.configured)} sentry={data.sentry} onSaved={load} />
 
           <ServicesCard key={String(data.sources.roadBcEnabled)} sources={data.sources} onSaved={load} />
 

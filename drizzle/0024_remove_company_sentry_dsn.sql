@@ -1,0 +1,1 @@
+ALTER TABLE "company_credential" DROP COLUMN "sentry_dsn_encrypted";

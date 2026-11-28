@@ -1,4 +1,4 @@
-import { desc, eq, isNotNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import type { Executor } from '../client';
 import { companyCredential, type CompanyCredential } from '../schema';
@@ -47,21 +47,8 @@ export interface CredentialFields {
   readonly roadBcEnabled?: boolean;
   readonly resendApiKeyEncrypted?: string;
   readonly resendFrom?: string;
-  readonly sentryDsnEncrypted?: string;
 }
 
-/** The most recently saved Sentry DSN, still sealed. Startup uses it to report
- * errors to that Company's own Sentry project; undefined when none did.
- * Ordered by updatedAt so the result is deterministic with several Companies. */
-export async function findFirstSentryDsnEncrypted(exec: Executor): Promise<string | undefined> {
-  const rows = await exec
-    .select({ dsn: companyCredential.sentryDsnEncrypted })
-    .from(companyCredential)
-    .where(isNotNull(companyCredential.sentryDsnEncrypted))
-    .orderBy(desc(companyCredential.updatedAt))
-    .limit(1);
-  return rows[0]?.dsn ?? undefined;
-}
 
 /** Insert-or-update of only the fields given, leaving every other column as it was. */
 export async function upsertCredentialFields(

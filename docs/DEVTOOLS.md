@@ -23,7 +23,7 @@ New scripts: `bun run dev:tools` runs `kiri compose --profile dev-tools up -d`. 
 
 ## Dev console
 
-Route `/dev`, built in the last step of the slice. Dev route handlers return 404 unless `assertDevTools()` passes. It passes only when all three hold: `DEV_TOOLS_ENABLED=true`, `NODE_ENV` is not `production`, and the request host is `localhost` or `127.0.0.1`. The host check is a second line of defence, not a substitute for the flag.
+Route `/dev` returns 404 unless `assertDevTools()` passes: `DEV_TOOLS_ENABLED=true`, `NODE_ENV` is not `production`, and the Host is a local name. The Host check is only a second line of defence; `bun run dev` binds Next.js to `127.0.0.1` so another machine cannot reach the server directly.
 
 | Tab | Shows |
 |---|---|
