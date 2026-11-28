@@ -19,8 +19,3 @@ export function emailSummary(row: CompanyCredential | undefined) {
   };
 }
 
-export function sentrySummary(row: CompanyCredential | undefined) {
-  return {
-    configured: Boolean(row?.sentryDsnEncrypted),
-  };
-}

@@ -67,6 +67,11 @@ const envSchema = z.object({
    */
   PUBLIC_BASE_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
   /**
+   * Shared secret set only by the trusted HTTPS proxy on bug-report requests.
+   * Required in production so client-supplied X-Real-IP cannot set the bucket.
+   */
+  BUG_REPORT_PROXY_SECRET: z.string().min(32).optional(),
+  /**
    * The delivery wait D from `SPEC.md` Reliability 1: how long an alert may go
    * without a `delivered` receipt before it counts as unconfirmed.
    */
@@ -312,6 +317,7 @@ export interface Config {
   readonly mailFrom: string;
   readonly operatorEmail: string | undefined;
   readonly sentryDsn: string | undefined;
+  readonly bugReportProxySecret: string | undefined;
 }
 
 export class ConfigError extends Error {
@@ -349,6 +355,13 @@ export function loadConfig(env: RawEnv): Config {
       'DEV_TOOLS_ENABLED must be false when NODE_ENV=production. Development tools never reach production.',
     );
   }
+
+  if (nodeEnv === 'production' && !value.BUG_REPORT_PROXY_SECRET) {
+    throw new ConfigError(
+      'BUG_REPORT_PROXY_SECRET is required in production to authenticate the trusted proxy.',
+    );
+  }
+
 
   const smsProvider = value.SMS_PROVIDER ?? 'fake';
 
@@ -402,6 +415,7 @@ export function loadConfig(env: RawEnv): Config {
     operatorEmail: value.OPERATOR_EMAIL,
     sentryDsn: value.SENTRY_DSN,
     betterAuthSecret: value.BETTER_AUTH_SECRET,
+    bugReportProxySecret: value.BUG_REPORT_PROXY_SECRET,
     credentialsKey: value.WAYCHECK_CREDENTIALS_KEY,
   };
 }

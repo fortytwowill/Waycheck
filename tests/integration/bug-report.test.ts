@@ -23,16 +23,23 @@ import { POST as report } from '../../app/api/bug-reports/route';
  */
 
 const savedDatabaseUrl = process.env.DATABASE_URL;
+const savedBugReportProxySecret = process.env.BUG_REPORT_PROXY_SECRET;
 
 function useTestDatabase(): void {
   process.env.DATABASE_URL = testDbUrl();
   process.env.OPERATOR_EMAIL = 'ops@example.com';
+  process.env.BUG_REPORT_PROXY_SECRET = 'integration-test-proxy-secret-32-characters';
   delete process.env.SMTP_HOST;
   resetConfigCache();
 }
 
 afterAll(() => {
   process.env.DATABASE_URL = savedDatabaseUrl;
+  if (savedBugReportProxySecret === undefined) {
+    delete process.env.BUG_REPORT_PROXY_SECRET;
+  } else {
+    process.env.BUG_REPORT_PROXY_SECRET = savedBugReportProxySecret;
+  }
   resetConfigCache();
 });
 
@@ -41,13 +48,19 @@ const Rejected = z.object({ error: z.string() });
 
 const db = getDb(testDbUrl()).db;
 
-function reportRequest(body: unknown, ip = '198.51.100.7'): Request {
+function reportRequest(
+  body: unknown,
+  ip = '198.51.100.7',
+  headers: Record<string, string> = {},
+): Request {
   return new Request('http://localhost/api/bug-reports', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-forwarded-for': ip,
+      'x-waycheck-proxy-secret': 'integration-test-proxy-secret-32-characters',
+      'x-real-ip': ip,
       'user-agent': 'vitest',
+      ...headers,
     },
     body: JSON.stringify(body),
   });
@@ -73,6 +86,45 @@ describe('the Bug Report endpoint', () => {
     expect(rows[0]?.userAgent).toBe('vitest');
     expect(rows[0]?.ipAddress).toBe('198.51.100.7');
     expect(rows[0]?.screenshotBase64).toBeNull();
+  });
+
+  it('rejects client requests without the trusted proxy secret', async () => {
+    const response = await report(
+      reportRequest(
+        { description: 'spoofed report', route: '/' },
+        '203.0.113.99',
+        { 'x-waycheck-proxy-secret': 'client-controlled' },
+      ),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await db.select().from(bugReport)).toHaveLength(0);
+  });
+
+  it('uses an unknown bucket for direct development requests without trusting client headers', async () => {
+    const configuredSecret = process.env.BUG_REPORT_PROXY_SECRET;
+    try {
+      delete process.env.BUG_REPORT_PROXY_SECRET;
+      resetConfigCache();
+      const response = await report(
+        reportRequest(
+          { description: 'local report', route: '/' },
+          '203.0.113.99',
+          { 'x-waycheck-proxy-secret': '' },
+        ),
+      );
+
+      expect(response.status).toBe(201);
+      const rows = await db.select().from(bugReport);
+      expect(rows[0]?.ipAddress).toBe('unknown');
+    } finally {
+      if (configuredSecret === undefined) {
+        delete process.env.BUG_REPORT_PROXY_SECRET;
+      } else {
+        process.env.BUG_REPORT_PROXY_SECRET = configuredSecret;
+      }
+      resetConfigCache();
+    }
   });
 
   it('refuses an empty description', async () => {
@@ -118,5 +170,27 @@ describe('the Bug Report endpoint', () => {
     const otherRequest = reportRequest({ description: 'different ip', route: '/' }, '203.0.113.9');
     const other = await report(otherRequest);
     expect(other.status).toBe(201);
+  });
+  it('serializes concurrent requests and ignores client forwarding headers', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        report(
+          reportRequest(
+            { description: `concurrent report ${String(i)}`, route: '/' },
+            '198.51.100.7',
+            {
+              'x-forwarded-for': `203.0.113.${String(i)}`,
+              'cf-connecting-ip': `203.0.113.${String(i)}`,
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(responses.filter((response) => response.status === 201)).toHaveLength(5);
+    expect(responses.filter((response) => response.status === 429)).toHaveLength(7);
+    const rows = await db.select().from(bugReport);
+    expect(rows).toHaveLength(5);
+    expect(rows.every((row) => row.ipAddress === '198.51.100.7')).toBe(true);
   });
 });

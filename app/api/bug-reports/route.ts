@@ -1,3 +1,6 @@
+import { timingSafeEqual } from 'node:crypto';
+
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
@@ -13,12 +16,15 @@ import { webContext } from '@/server/web-context';
 import { noStoreJson } from '@/server/web-response';
 
 /**
- * The Bug Report endpoint (`SPEC.md` UI): a description, an optional
- * screenshot, the route and the user agent, at most five per IP per ten
- * minutes. The report is stored first — that row is the record invariant 1
- * needs — and then emailed to the operator, whose address is `OPERATOR_EMAIL`
- * until Better Auth Admins get an email identity. Anyone may file one, signed
- * in or not: the reporter is attached when the session says so.
+ * Stores a screenshot, route and user agent, at most five per trusted proxy IP
+ * per ten minutes. In production the proxy must overwrite `X-Real-IP` and
+ * inject `X-Waycheck-Proxy-Secret`; requests without the configured proxy
+ * secret are rejected, so client-supplied forwarding headers cannot choose the
+ * bucket. Unproxied development requests share the `unknown` bucket. The
+ * report is stored first — that row is the record invariant 1 needs — and
+ * then emailed to the operator, whose address is `OPERATOR_EMAIL` until Better
+ * Auth Admins get an email identity. Anyone may file one, signed in or not:
+ * the reporter is attached when the session says so.
  */
 
 export const dynamic = 'force-dynamic';
@@ -43,21 +49,26 @@ async function sessionUserId(
   return session && session.expiresAt.getTime() > now.getTime() ? session.userId : null;
 }
 
-function clientIp(request: Request): string {
-  const cf = request.headers.get('cf-connecting-ip');
-  if (cf) return cf.trim();
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const parts = forwarded.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
-    return parts[parts.length - 1] ?? 'unknown';
-  }
-  return request.headers.get('x-real-ip')?.trim() ?? 'unknown';
-}
 
 export async function POST(request: Request): Promise<Response> {
   const { config, db, clock, log } = webContext();
-  const now = clock.now();
-  const ip = clientIp(request);
+  const ip = config.bugReportProxySecret
+    ? request.headers.get('x-real-ip')?.trim()
+    : 'unknown';
+  if (config.bugReportProxySecret) {
+    const expectedSecret = Buffer.from(config.bugReportProxySecret);
+    const providedSecret = Buffer.from(request.headers.get('x-waycheck-proxy-secret') ?? '');
+    if (
+      expectedSecret.length !== providedSecret.length ||
+      !timingSafeEqual(expectedSecret, providedSecret)
+    ) {
+      return Response.json({ error: 'untrusted proxy' }, { status: 403 });
+    }
+  }
+
+  if (!ip) {
+    return Response.json({ error: 'trusted proxy did not provide a client address' }, { status: 503 });
+  }
 
   let body: z.infer<typeof BugReportBody>;
   try {
@@ -81,14 +92,7 @@ export async function POST(request: Request): Promise<Response> {
     screenshotBase64 = body.screenshotBase64;
   }
 
-  const recentCount = await countRecentByIp(db, ip, now, BUG_REPORT_RATE_WINDOW_MIN);
-  if (recentCount >= BUG_REPORT_RATE_LIMIT_MAX) {
-    return Response.json(
-      { error: `at most ${String(BUG_REPORT_RATE_LIMIT_MAX)} reports per ${String(BUG_REPORT_RATE_WINDOW_MIN)} minutes` },
-      { status: 429 },
-    );
-  }
-
+  const now = clock.now();
   const userAgent = request.headers.get('user-agent');
   const reporterUserId = await sessionUserId(
     db,
@@ -96,18 +100,30 @@ export async function POST(request: Request): Promise<Response> {
     now,
   );
 
-  const report = await createBugReport(
-    db,
-    {
-      description: body.description,
-      route: body.route,
-      userAgent,
-      screenshotBase64,
-      reporterUserId,
-      ipAddress: ip,
-    },
-    now,
-  );
+  const report = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ip}, 0))`);
+    const recentCount = await countRecentByIp(tx, ip, now, BUG_REPORT_RATE_WINDOW_MIN);
+    if (recentCount >= BUG_REPORT_RATE_LIMIT_MAX) return undefined;
+    return createBugReport(
+      tx,
+      {
+        description: body.description,
+        route: body.route,
+        userAgent,
+        screenshotBase64,
+        reporterUserId,
+        ipAddress: ip,
+      },
+      now,
+    );
+  });
+
+  if (!report) {
+    return Response.json(
+      { error: `at most ${String(BUG_REPORT_RATE_LIMIT_MAX)} reports per ${String(BUG_REPORT_RATE_WINDOW_MIN)} minutes` },
+      { status: 429 },
+    );
+  }
 
   // Notify the operator. The row above is the record: if the email or the
   // address is missing, the report is not lost (invariant 1).

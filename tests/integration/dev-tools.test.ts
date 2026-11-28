@@ -62,9 +62,13 @@ describe('startup guard', () => {
   });
 
   it('starts in production when the flag is false', () => {
-    expect(configWith({ NODE_ENV: 'production', DEV_TOOLS_ENABLED: 'false' }).devToolsEnabled).toBe(
-      false,
-    );
+    expect(
+      configWith({
+        NODE_ENV: 'production',
+        DEV_TOOLS_ENABLED: 'false',
+        BUG_REPORT_PROXY_SECRET: 'x'.repeat(32),
+      }).devToolsEnabled,
+    ).toBe(false);
   });
 });
 

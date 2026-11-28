@@ -7,7 +7,7 @@ import {
   WATCHDOG_INTERVAL_MIN_SEC,
 } from '@/server/config';
 import { isPlatformOperator } from '@/server/console/access';
-import { emailSummary, sentrySummary, sourcesSummary } from '@/server/console/settings-summary';
+import { emailSummary, sourcesSummary } from '@/server/console/settings-summary';
 import { ADMIN_ONLY, consoleGate, readJson } from '@/server/console/api';
 import { E164 } from '@/server/domain/phone';
 import { noStoreJson } from '@/server/web-response';
@@ -58,7 +58,6 @@ export async function GET(request: Request): Promise<Response> {
     },
     sources: sourcesSummary(credential),
     email: emailSummary(credential),
-    sentry: sentrySummary(credential),
     monitorList: await findList(db, access.companyId, 'monitor'),
     approverList: await findList(db, access.companyId, 'approver'),
   });

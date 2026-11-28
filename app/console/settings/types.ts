@@ -33,9 +33,6 @@ export interface EmailJson {
   readonly from: string | null;
 }
 
-export interface SentryJson {
-  readonly configured: boolean;
-}
 
 export interface WatchdogJson {
   readonly intervalSec: number;
@@ -49,7 +46,6 @@ export interface SettingsJson {
   readonly watchdog: WatchdogJson;
   readonly sources: SourcesJson;
   readonly email: EmailJson;
-  readonly sentry: SentryJson;
   readonly monitorList: readonly ListEntryJson[];
   readonly approverList: readonly ListEntryJson[];
 }
