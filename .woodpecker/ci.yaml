@@ -4,14 +4,14 @@ when:
   - event: [push, manual]
 services:
   - name: postgres
-    image: postgres:16.15-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: waycheck
       POSTGRES_DB: waycheck_test
 steps:
   - name: wait-db
-    image: postgres:16.15-alpine
+    image: postgres:19.0-alpine
     commands:
       - until pg_isready -h postgres -U waycheck -d waycheck_test; do sleep 1; done
   - name: gates

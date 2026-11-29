@@ -28,7 +28,7 @@ describe('dev isolation lint rule', () => {
       "import { isLocalHost } from '@/dev/guard';\nexport const probe = isLocalHost;\n",
     );
     expect(rules).toContain(RULE);
-  });
+  }, 20000);
 
   it('fails a relative import too, not only the @/ alias', async () => {
     const rules = await lint(

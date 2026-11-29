@@ -21,9 +21,9 @@ jobs:
 
     services:
       postgres:
-        # Pinned to the same version as docker-compose.yml. "postgres:16" would
+        # Pinned to the same version as docker-compose.yml. "postgres:19" would
         # silently change under a rebuild.
-        image: postgres:16.15-alpine
+        image: postgres:19.0-alpine
         env:
           POSTGRES_USER: waycheck
           POSTGRES_PASSWORD: waycheck

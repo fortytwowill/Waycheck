@@ -3,11 +3,11 @@
 # Production uses a separate docker-compose.prod.yml (added with the Dockerfile).
 # Passwords here are throwaway development values. Every port binds to 127.0.0.1 only.
 # Image tags are pinned to exact patch versions. A floating major such as
-# "postgres:16" is not acceptable: it silently changes under a rebuild.
+# "postgres:19" is not acceptable: it silently changes under a rebuild.
 
 services:
   db:
-    image: postgres:16.15-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: waycheck
@@ -15,20 +15,22 @@ services:
     # 5434 on the host, not 5432: a developer machine often already runs a
     # Postgres on the default port, and a clash there stops the whole stack.
     ports: ["127.0.0.1:5434:5432"]
-    volumes: ["db-data:/var/lib/postgresql/data"]
+    # Postgres 18+ images keep the cluster in /var/lib/postgresql/<major>/docker
+    # and refuse to start when the old "data" subdirectory is mounted instead.
+    volumes: ["db-data:/var/lib/postgresql"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U waycheck"]
       interval: 5s
       retries: 10
 
   db-test:
-    image: postgres:16.15-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: waycheck
       POSTGRES_DB: waycheck_test
     ports: ["127.0.0.1:5433:5432"]
-    tmpfs: ["/var/lib/postgresql/data"]   # throwaway, fast
+    tmpfs: ["/var/lib/postgresql"]   # throwaway, fast
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U waycheck"]
       interval: 5s
