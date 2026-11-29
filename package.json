@@ -43,7 +43,7 @@
     "next": "16.4.6",
     "nodemailer": "10.6.1",
     "pg-boss": "12.40.0",
-    "postgres": "3.4.9",
+    "postgres": "4.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "twilio": "6.3.1",
