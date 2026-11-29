@@ -5,6 +5,8 @@ Journey, checks in while driving, and the Monitor is alerted when a Check-in or
 an Arrival is missed. No app to install: everything the Traveller touches is a
 text message.
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ## At a glance
 
 - **SMS-first** — Travellers need only a phone that texts; no app, no login.
@@ -13,6 +15,12 @@ text message.
 - **Web console** — Live Board for Monitors and Admins, refreshed every 15 seconds.
 - **No silent failure** — delivery tracking, retries, a separate Watchdog, and degraded-mode alerts.
 - **Per-Company settings** — Twilio and Maps credentials, risk weights, timers, fallbacks.
+
+## Screenshots
+
+| Sign in — light | Sign in — dark |
+|---|---|
+| ![Waycheck sign-in page in light theme](docs/img/sign-in-light.png) | ![Waycheck sign-in page in dark theme](docs/img/sign-in.png) |
 
 ## Not yet safe for a real Traveller
 

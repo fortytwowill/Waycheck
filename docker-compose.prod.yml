@@ -18,13 +18,15 @@ x-app: &app
 
 services:
   db:
-    image: postgres:16.15-alpine
+    image: postgres:19.0-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: waycheck
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: waycheck
-    volumes: ["db-data:/var/lib/postgresql/data"]
+    # Postgres 18+ images keep the cluster in /var/lib/postgresql/<major>/docker
+    # and refuse to start when the old "data" subdirectory is mounted instead.
+    volumes: ["db-data:/var/lib/postgresql"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U waycheck"]
       interval: 5s
