@@ -5,6 +5,15 @@ Journey, checks in while driving, and the Monitor is alerted when a Check-in or
 an Arrival is missed. No app to install: everything the Traveller touches is a
 text message.
 
+## At a glance
+
+- **SMS-first** — Travellers need only a phone that texts; no app, no login.
+- **Journey lifecycle** — declare, approve, start, check in, arrive; escalations run themselves.
+- **Risk Score** — answers are weighted to decide who approves a Journey.
+- **Web console** — Live Board for Monitors and Admins, refreshed every 15 seconds.
+- **No silent failure** — delivery tracking, retries, a separate Watchdog, and degraded-mode alerts.
+- **Per-Company settings** — Twilio and Maps credentials, risk weights, timers, fallbacks.
+
 ## Not yet safe for a real Traveller
 
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
