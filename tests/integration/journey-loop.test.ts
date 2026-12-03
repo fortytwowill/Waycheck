@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { acknowledgeFlaggedCheckIns } from '@/server/console/check-in-actions';
 import { checkIn, journey, messageLog, type CheckIn, type Journey, type MessageLog } from '@/server/db/schema';
 import {
   arrivalThanks,
@@ -235,6 +236,35 @@ describe('OK', () => {
     expect(confirmed?.flagAlertedAt?.getTime()).toBe(flagged?.flagAlertedAt?.getTime());
     // The Monitor was told once, and a late answer does not tell them again.
     expect(await outbound('monitor_alert_missed_checkin')).toHaveLength(1);
+  });
+
+  // protects: an OK answers the prompt the Traveller was just sent, even when an older Check-in
+  //   is still acknowledged after the Monitor said they were calling
+  // fails_when: the acknowledged Check-in takes the OK and the fresh prompt escalates to the Monitor
+  // no_claim: does not cover a reply that arrives before the prompt is sent
+  it('answers the fresh prompt, not an older acknowledged Check-in', async () => {
+    await startJourney();
+    const [first, second] = await checkIns();
+    const prompted = await promptCheckIn(first!);
+
+    // The full ladder, so the first Check-in is flagged and the Monitor was told.
+    harness.clock.advanceMinutes(harness.config.checkInReplyWindowMin);
+    await runCheckInWindow(harness.deps, { checkInId: prompted.id });
+    harness.clock.advanceMinutes(harness.config.voiceReplyWindowMin);
+    await runCheckInVoiceWindow(harness.deps, { checkInId: prompted.id });
+
+    const acknowledged = await acknowledgeFlaggedCheckIns(harness.deps, {
+      companyId: fixture.company.id,
+      journeyId: (await soleJourney()).id,
+      userId: 'user-owner',
+    });
+    expect(acknowledged.kind).toBe('acknowledged');
+
+    await promptCheckIn(second!);
+    harness.clock.advanceMinutes(1);
+    await text('OK');
+
+    expect((await checkIns()).map((row) => row.state)).toEqual(['acknowledged', 'confirmed']);
   });
 
   it('says so when no Check-in is due', async () => {

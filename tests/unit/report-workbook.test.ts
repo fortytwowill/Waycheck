@@ -89,7 +89,7 @@ describe('buildReportWorkbook with every sheet populated', () => {
     generatedAt: new Date('2026-07-16T00:00:00.000Z'),
     journeys: [journey],
     checkIns: [
-      { journeyId: 'j1', travellerName: 'T', seq: 1, total: 2, dueAt: new Date('2026-07-15T17:00:00.000Z'), state: 'confirmed', promptSentAt: null, voiceCalledAt: null, repliedAt: new Date('2026-07-15T17:05:00.000Z'), flagAlertedAt: null },
+      { journeyId: 'j1', travellerName: 'T', seq: 1, total: 2, dueAt: new Date('2026-07-15T17:00:00.000Z'), state: 'confirmed', promptSentAt: null, voiceCalledAt: null, repliedAt: new Date('2026-07-15T17:05:00.000Z'), flagAlertedAt: null, acknowledgedAt: null },
     ],
     messages: [
       { journeyId: 'j1', at: new Date('2026-07-15T17:00:00.000Z'), direction: 'inbound', channel: 'sms', personName: 'T', personRole: 'traveller', purpose: 'inbound_text', status: 'received', attempts: 0, body: 'OK', error: null },

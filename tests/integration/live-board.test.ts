@@ -149,6 +149,23 @@ describe('the rows', () => {
     expect(row?.nextCheckInDueAt).toBeNull();
   });
 
+  it('counts acknowledged Check-ins apart from flagged ones', async () => {
+    const active = await underwayJourney();
+    await harness.db.insert(checkIn).values({
+      journeyId: active.id,
+      seq: 1,
+      total: 1,
+      dueAt: new Date(NOW.getTime() - 25 * MS_PER_MINUTE),
+      state: 'acknowledged',
+      flagAlertedAt: NOW,
+      acknowledgedAt: NOW,
+    });
+
+    const [row] = (await readLiveBoard(harness.db, NOW, fixture.company.id)).rows;
+    expect(row?.acknowledgedCount).toBe(1);
+    expect(row?.flaggedCount).toBe(0);
+  });
+
   it('counts an alert that reached nobody, and not the Watchdog texts', async () => {
     const active = await underwayJourney();
 

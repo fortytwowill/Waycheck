@@ -60,7 +60,9 @@ export const CHECK_IN_EDGES: ReadonlyMap<CheckInState, ReadonlySet<CheckInState>
   ['prompted', new Set<CheckInState>(['confirmed', 'flagged'])],
   // A late OK still confirms. flag_alerted_at stays set, so the Monitor alert
   // that already went out remains on the record.
-  ['flagged', new Set<CheckInState>(['confirmed'])],
+  ['flagged', new Set<CheckInState>(['acknowledged', 'confirmed'])],
+  // A Monitor says they are calling. A late OK still confirms it.
+  ['acknowledged', new Set<CheckInState>(['confirmed'])],
 ] satisfies readonly (readonly [CheckInState, ReadonlySet<CheckInState>])[]);
 
 /** An Approval is asked once, then decided or withdrawn; a decided one never moves again. */

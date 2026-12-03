@@ -24,7 +24,7 @@ text message.
 
 | Live Board | Reports |
 |---|---|
-| ![Live Board showing an underway Journey with its risk score](docs/img/console-live-board.png) | ![Reports page with Journey totals and a per-Journey table](docs/img/console-reports.png) |
+| ![Live Board with three underway Journeys: one flagged Check-in, one acknowledged, and a red risk score above the threshold](docs/img/console-live-board.png) | ![Reports page with Journey totals and a per-Journey table](docs/img/console-reports.png) |
 
 | Travellers |
 |---|
@@ -35,10 +35,10 @@ text message.
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
 `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
 numbers only. Do not point Waycheck at a real Twilio number, and do not enrol
-a real Traveller, until the one gap left in the Console is closed: a Monitor
-cannot yet **acknowledge** a Flagged Check-in from the Live Board (there is no
-`/api/console/check-ins/:id/acknowledge` route), so a flag can sit with nobody
-recorded as acting on it. See `docs/BUILD-PLAN-CONSOLE.md`, issue C2.
+a real Traveller, until these are built: the hourly per-Company messaging health
+check, the Daylight Window, Routes and Maps, and Incidents. Monitor acknowledge
+is in now (Live Board, `POST /api/console/journeys/:journeyId/acknowledge`).
+See `docs/BUILD-PLAN-CONSOLE.md` for the status of each issue.
 
 The Console otherwise exists: magic-link sign-in (`/sign-in`) and, for Monitors
 and Admins, the **Live Board** at `/console/live-board` — every Journey underway

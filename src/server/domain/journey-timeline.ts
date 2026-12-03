@@ -77,6 +77,16 @@ export function buildJourneyTimeline(detail: JourneyDetail): readonly TimelineEn
         tone: 'alert',
       });
     }
+    if (c.acknowledgedAt) {
+      entries.push({
+        at: c.acknowledgedAt,
+        kind: 'check_in',
+        title: `${label} acknowledged by the Monitor`,
+        detail: null,
+        status: null,
+        tone: 'neutral',
+      });
+    }
   }
 
   for (const e of detail.extensions) {

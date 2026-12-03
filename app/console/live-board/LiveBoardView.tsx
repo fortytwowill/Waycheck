@@ -80,6 +80,7 @@ interface BoardRowJson {
   readonly lastCheckInAt: string | null;
   readonly nextCheckInDueAt: string | null;
   readonly flaggedCount: number;
+  readonly acknowledgedCount: number;
   readonly undeliveredAlertCount: number;
   readonly riskScore: number | null;
   readonly extensionCount: number;
@@ -199,6 +200,37 @@ export function LiveBoardView({
       clearTimeout(first);
     };
   }, []);
+
+  // A Monitor says they are calling about this Journey's flagged Check-ins.
+  const acknowledge = async (row: BoardRowJson) => {
+    try {
+      const response = await fetch(`/api/console/journeys/${row.journeyId}/acknowledge`, {
+        method: 'POST',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        notifications.show({
+          color: 'red',
+          message: body.error ?? `Could not acknowledge (${String(response.status)}).`,
+        });
+        return;
+      }
+      const body = (await response.json().catch(() => ({}))) as {
+        acknowledged?: number;
+        alreadyAcknowledged?: boolean;
+      };
+      notifications.show({
+        color: body.alreadyAcknowledged ? 'yellow' : 'green',
+        message: body.alreadyAcknowledged
+          ? `${row.travellerName}: already acknowledged.`
+          : `Acknowledged: ${row.travellerName} is being called.`,
+      });
+      void refreshRef.current('timed');
+    } catch {
+      notifications.show({ color: 'red', message: 'Could not acknowledge. Check your connection and try again.' });
+    }
+  };
 
   // Once a second: the Watchdog countdown and the age of the data, both from
   // elapsed time (a throttled background tab does not freeze them). Two
@@ -358,7 +390,9 @@ export function LiveBoardView({
                               <JourneyActionsMenu
                                 travellerName={row.travellerName}
                                 canAct={canAct}
+                                canAcknowledge={row.flaggedCount > 0}
                                 onTimeline={() => setAction({ kind: 'timeline', row })}
+                                onAcknowledge={() => void acknowledge(row)}
                                 onExtend={() => setAction({ kind: 'extend', row })}
                                 onClose={() => setAction({ kind: 'close', row })}
                               />
@@ -390,8 +424,17 @@ export function LiveBoardView({
                         </Table.Td>
                         <Table.Td data-label="Last check-in">{clockTime(row.lastCheckInAt)}</Table.Td>
                         <Table.Td data-label="Next due">{clockTime(row.nextCheckInDueAt)}</Table.Td>
-                        <Table.Td data-label="Flags" c={row.flaggedCount > 0 ? 'red' : 'dimmed'}>
-                          {row.flaggedCount || '—'}
+                        <Table.Td data-label="Flags">
+                          <Group gap={6} wrap="nowrap">
+                            <Text size="sm" c={row.flaggedCount > 0 ? 'red' : 'dimmed'}>
+                              {row.flaggedCount || '—'}
+                            </Text>
+                            {row.acknowledgedCount > 0 && (
+                              <Badge size="xs" color="yellow" variant="light">
+                                Acknowledged
+                              </Badge>
+                            )}
+                          </Group>
                         </Table.Td>
                         <Table.Td data-label="Undelivered" c={row.undeliveredAlertCount > 0 ? 'red' : 'dimmed'}>
                           {row.undeliveredAlertCount || '—'}

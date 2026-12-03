@@ -164,7 +164,9 @@ An **Arrival Extension** (`POST /api/console/journeys/:id/extension`: new time `
 | `scheduled` | `prompted` | `checkin.prompt` runs at `due_at` and the Journey is `underway` |
 | `prompted` | `confirmed` | Traveller replies `OK`, **or** presses 1 on the Voice Confirmation |
 | `prompted` | `flagged` | `checkin.voice.window` runs after `VOICE_REPLY_WINDOW_MIN` with neither a reply nor a keypress |
+| `flagged` | `acknowledged` | Monitor presses Acknowledge in the Console (`POST /api/console/journeys/:id/acknowledge`: every flagged Check-in on the Journey, in one transaction). `acknowledged_at` is set once; the Journey stays underway |
 | `flagged` | `confirmed` | Traveller replies `OK` late. `flag_alerted_at` stays set as the record |
+| `acknowledged` | `confirmed` | Traveller replies `OK` late. `acknowledged_at` stays set as the record |
 
 The ladder is `SPEC.md` "Escalation ladders": prompt, T1, call, T2, Monitor.
 A Check-in waiting for a keypress is **still `prompted`**; the call is recorded
@@ -174,7 +176,7 @@ however many times `checkin.window` runs.
 
 An unclear reply while `prompted` gets one re-prompt (`reprompted` becomes true). A second unclear reply is ignored and counts as no reply.
 
-An `OK` with no Check-in `prompted` or `flagged` gets "No Check-in is due right now."
+An `OK` answers the `prompted` Check-in when one is open, because that is the message the Traveller was just sent; otherwise the oldest `flagged` or `acknowledged` Check-in takes the late answer. With neither, the reply gets "No Check-in is due right now."
 
 ## Message delivery state machine
 

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetConfigCache } from '@/server/config';
@@ -7,11 +7,13 @@ import {
   authOrganization,
   authSession,
   authUser,
+  checkIn,
   journey,
   type Journey,
 } from '@/server/db/schema';
 
 import { POST as closeRoute } from '../../app/api/console/journeys/[journeyId]/close/route';
+import { POST as acknowledgeRoute } from '../../app/api/console/journeys/[journeyId]/acknowledge/route';
 import { POST as extensionRoute } from '../../app/api/console/journeys/[journeyId]/extension/route';
 import { createHarness, seedFixture, testDbUrl, truncateAll, type Harness } from './support/harness';
 
@@ -134,6 +136,7 @@ const VALID_EXTENSION = { arrival: '23:30', reason: 'Traffic' };
 
 describe.each([
   ['close', closeRoute, VALID_CLOSE],
+  ['acknowledge', acknowledgeRoute, {}],
   ['extension', extensionRoute, VALID_EXTENSION],
 ] as const)('%s route gate', (_name, route, body) => {
   // protects: the gate answers in the right order: who you are, then what you may do, then what you asked for
@@ -208,5 +211,87 @@ describe('extension route', () => {
     await harness.db.update(journey).set({ state: 'arrived', arrivedAt: now, closeReason: 'arrived' }).where(eq(journey.id, row.id));
 
     expect((await post(extensionRoute, row.id, VALID_EXTENSION, 'token-monitor')).status).toBe(409);
+  });
+});
+
+describe('acknowledge route', () => {
+  // protects: pressing Acknowledge marks the flagged Check-in and records when, and a second press changes nothing
+  // fails_when: the flagged Check-in stays flagged, no time is recorded, or a repeat press is an error
+  // no_claim: does not cover the late OK path (journey-loop.test.ts)
+  it('acknowledges a flagged Check-in once and treats a repeat press as done', async () => {
+    await enrol('monitor', 'token-monitor');
+    const row = await underway();
+    await harness.db.insert(checkIn).values({
+      journeyId: row.id,
+      seq: 1,
+      total: 1,
+      dueAt: now,
+      state: 'flagged',
+      flagAlertedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const first = await post(acknowledgeRoute, row.id, {}, 'token-monitor');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ acknowledged: 1 });
+    const [after] = await harness.db.select().from(checkIn).where(eq(checkIn.journeyId, row.id));
+    expect(after).toMatchObject({ state: 'acknowledged' });
+    expect(after?.acknowledgedAt?.toISOString()).toBe(now.toISOString());
+    expect(after?.flagAlertedAt?.toISOString()).toBe(now.toISOString());
+
+    const repeat = await post(acknowledgeRoute, row.id, {}, 'token-monitor');
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toEqual({ acknowledged: 0, alreadyAcknowledged: true });
+  });
+
+  // protects: with nothing flagged there is nothing to acknowledge, and the answer says so
+  // fails_when: an unflagged Journey is acknowledged or answers as if it had been
+  // no_claim: does not cover the board's rendering
+  it('answers 409 when no Check-in on the Journey is flagged', async () => {
+    await enrol('monitor', 'token-monitor');
+    const row = await underway();
+
+    expect((await post(acknowledgeRoute, row.id, {}, 'token-monitor')).status).toBe(409);
+  });
+
+  // protects: a late OK landing between the read and the write rolls the whole acknowledgement back,
+  //   so a Journey is never left with some Check-ins acknowledged and the Monitor told the press failed
+  // fails_when: the first flagged Check-in is committed before the conflict aborts the rest
+  // no_claim: does not cover two Monitors pressing at the same moment
+  it('leaves every Check-in flagged when a late OK wins mid-transaction', async () => {
+    await enrol('monitor', 'token-monitor');
+    const row = await underway();
+    await harness.db.insert(checkIn).values([
+      { journeyId: row.id, seq: 1, total: 2, dueAt: now, state: 'flagged', flagAlertedAt: now, createdAt: now, updatedAt: now },
+      { journeyId: row.id, seq: 2, total: 2, dueAt: now, state: 'flagged', flagAlertedAt: now, createdAt: now, updatedAt: now },
+    ]);
+
+    // Stands in for the Traveller's OK for the second Check-in committing while the first is acknowledged.
+    await harness.db.execute(sql`
+      create function test_confirm_second() returns trigger as $$
+      begin
+        if new.state = 'acknowledged' and new.seq = 1 then
+          update check_in set state = 'confirmed' where journey_id = new.journey_id and seq = 2;
+        end if;
+        return new;
+      end $$ language plpgsql
+    `);
+    await harness.db.execute(
+      sql`create trigger test_confirm_second before update on check_in for each row execute function test_confirm_second()`,
+    );
+    try {
+      expect((await post(acknowledgeRoute, row.id, {}, 'token-monitor')).status).toBe(409);
+    } finally {
+      await harness.db.execute(sql`drop trigger if exists test_confirm_second on check_in`);
+      await harness.db.execute(sql`drop function if exists test_confirm_second()`);
+    }
+
+    const rows = await harness.db
+      .select()
+      .from(checkIn)
+      .where(eq(checkIn.journeyId, row.id))
+      .orderBy(asc(checkIn.seq));
+    expect(rows.map((r) => r.state)).toEqual(['flagged', 'flagged']);
   });
 });

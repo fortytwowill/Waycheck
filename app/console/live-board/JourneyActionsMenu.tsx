@@ -1,5 +1,5 @@
 import { ActionIcon, Menu } from '@mantine/core';
-import { IconCircleCheck, IconClockPlus, IconDotsVertical, IconTimeline } from '@tabler/icons-react';
+import { IconCircleCheck, IconClockPlus, IconDotsVertical, IconPhoneCall, IconTimeline } from '@tabler/icons-react';
 
 /**
  * The per-row actions on the Live Board. The Timeline is for everyone who can
@@ -9,12 +9,22 @@ import { IconCircleCheck, IconClockPlus, IconDotsVertical, IconTimeline } from '
 interface Props {
   readonly travellerName: string;
   readonly canAct: boolean;
+  readonly canAcknowledge: boolean;
   readonly onTimeline: () => void;
+  readonly onAcknowledge: () => void;
   readonly onExtend: () => void;
   readonly onClose: () => void;
 }
 
-export function JourneyActionsMenu({ travellerName, canAct, onTimeline, onExtend, onClose }: Props) {
+export function JourneyActionsMenu({
+  travellerName,
+  canAct,
+  canAcknowledge,
+  onTimeline,
+  onAcknowledge,
+  onExtend,
+  onClose,
+}: Props) {
   return (
     <Menu position="bottom-end" withinPortal>
       <Menu.Target>
@@ -28,6 +38,11 @@ export function JourneyActionsMenu({ travellerName, canAct, onTimeline, onExtend
         </Menu.Item>
         {canAct && (
           <>
+            {canAcknowledge && (
+              <Menu.Item leftSection={<IconPhoneCall size={14} />} onClick={onAcknowledge}>
+                Acknowledge (I am calling)
+              </Menu.Item>
+            )}
             <Menu.Item leftSection={<IconClockPlus size={14} />} onClick={onExtend}>
               Add time
             </Menu.Item>

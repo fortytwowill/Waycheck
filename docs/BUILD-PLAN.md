@@ -6,7 +6,7 @@ Written in the `/spec` issue format so it can be filed as the first GitHub issue
 
 Companies need to know that a person driving alone is still fine. The full design is in `SPEC.md`. This slice proves the core loop end to end on the smallest surface: a Traveller declares a Journey by text, starts it, answers Check-ins, and the Monitor is told by text when a Check-in or Arrival is missed. Everything rides on durable timers and a transactional outbox, which are the parts that are hardest to retrofit.
 
-**This slice is not safe for real travellers.** As scoped it had no Watchdog, no Voice Confirmation, no Live Board and no Undelivered Alert handling. The Watchdog, Voice Confirmation, the Undelivered Alert and the Console (Live Board, Reports, Settings, Travellers) have since been built as the child issues listed below. The warning still stands for one reason: Monitor acknowledge is not built (see `docs/BUILD-PLAN-CONSOLE.md`, issue C2). Test phone numbers only.
+**This slice is not safe for real travellers.** As scoped it had no Watchdog, no Voice Confirmation, no Live Board and no Undelivered Alert handling. The Watchdog, Voice Confirmation, the Undelivered Alert, the Monitor's acknowledge and the Console (Live Board, Reports, Settings, Travellers) have since been built as the child issues listed below. The warning still stands until the health check, the Daylight Window, Routes and Maps and Incidents are built (see `docs/BUILD-PLAN-CONSOLE.md`). Test phone numbers only.
 
 ## Current state
 
@@ -153,10 +153,7 @@ role gate at `/console/live-board`. The Console also ships Reports, Settings
 (per-Company credentials, Fallback contacts, email, sources, watchdog) and
 Travellers enrolment. The Bug Report footer is built too.
 
-Still to come: Monitor acknowledge (C2), the hourly per-Company messaging health
-check (C4), the Daylight Window (S2), Routes and Maps (S4), and Incidents (S5).
-Risk Score is built (S1); Approval is partly built (S3), see
-`docs/BUILD-PLAN-CONSOLE.md` for what is verified.
+Still to come: the hourly per-Company messaging health check (C4), the Daylight Window (S2), Routes and Maps (S4), and Incidents (S5). Monitor acknowledge (C2) is built. Risk Score is built (S1); Approval is partly built (S3), see `docs/BUILD-PLAN-CONSOLE.md` for what is verified.
 
 ## Related
 

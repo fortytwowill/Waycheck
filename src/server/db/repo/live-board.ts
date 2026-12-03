@@ -34,6 +34,8 @@ export interface BoardRow {
   readonly nextCheckInDueAt: Date | null;
   /** Check-ins nobody answered through both the text and the call. */
   readonly flaggedCount: number;
+  /** Flagged Check-ins a Monitor has said they are calling about. Amber on the board. */
+  readonly acknowledgedCount: number;
   /**
    * Alerts about this Journey that reached nobody: `SPEC.md` shows these in
    * red. Counts terminal failures, and excludes the Watchdog's own Degraded
@@ -89,6 +91,7 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     last_check_in_at: RawTimestamp | null;
     next_check_in_due_at: RawTimestamp | null;
     flagged_count: number;
+    acknowledged_count: number;
     undelivered_alert_count: number;
     risk_score: number | null;
     extension_count: number;
@@ -114,6 +117,8 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
          where c.journey_id = j.id and c.state = 'scheduled')     as next_check_in_due_at,
       (select count(*)::int from check_in c
          where c.journey_id = j.id and c.state = 'flagged')       as flagged_count,
+      (select count(*)::int from check_in c
+         where c.journey_id = j.id and c.state = 'acknowledged')  as acknowledged_count,
       (select count(*)::int from message_log ml
          where ml.journey_id = j.id
            and ml.direction = 'outbound'
@@ -139,6 +144,7 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     lastCheckInAt: toDateOrNull(row.last_check_in_at),
     nextCheckInDueAt: toDateOrNull(row.next_check_in_due_at),
     flaggedCount: row.flagged_count,
+    acknowledgedCount: row.acknowledged_count,
     undeliveredAlertCount: row.undelivered_alert_count,
     riskScore: row.risk_score,
     extensionCount: row.extension_count,

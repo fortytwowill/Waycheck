@@ -94,6 +94,7 @@ export const checkInState = pgEnum('check_in_state', [
   'prompted',
   'confirmed',
   'flagged',
+  'acknowledged',
 ]);
 
 export const messageDirection = pgEnum('message_direction', ['inbound', 'outbound']);
@@ -337,6 +338,8 @@ export const checkIn = pgTable(
     promptSentAt: timestamp('prompt_sent_at', { withTimezone: true }),
     repliedAt: timestamp('replied_at', { withTimezone: true }),
     flagAlertedAt: timestamp('flag_alerted_at', { withTimezone: true }),
+    /** When a Monitor said they are calling. Kept for the record; set once. */
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     createdAt,
     updatedAt,
   },

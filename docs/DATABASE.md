@@ -23,7 +23,7 @@ CREATE TYPE journey_state     AS ENUM ('declaring', 'ready', 'underway', 'arrive
 CREATE TYPE declaration_step  AS ENUM ('start_point', 'destination', 'departure', 'arrival', 'hours_slept', 'physical_condition', 'mental_condition', 'weather', 'road_conditions', 'night_travel', 'phone_coverage', 'hands_free');
 CREATE TYPE road_condition     AS ENUM ('dry', 'wet', 'snow', 'ice', 'closure', 'other');   -- reply numbers 1 to 6
 CREATE TYPE night_travel_answer AS ENUM ('yes', 'no', 'unsure');
-CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged');
+CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged', 'acknowledged');
 CREATE TYPE message_direction AS ENUM ('inbound', 'outbound');
 CREATE TYPE message_channel   AS ENUM ('sms', 'voice');
 CREATE TYPE message_status    AS ENUM ('pending', 'sending', 'sent', 'delivered', 'undelivered', 'failed', 'received');
@@ -118,6 +118,7 @@ CREATE TABLE check_in (
   prompt_sent_at  timestamptz,
   replied_at      timestamptz,
   flag_alerted_at timestamptz,
+  acknowledged_at timestamptz,                        -- set once when a Monitor presses Acknowledge
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (journey_id, seq)

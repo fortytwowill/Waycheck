@@ -181,6 +181,7 @@ export interface ReportCheckIn {
   readonly voiceCalledAt: Date | null;
   readonly repliedAt: Date | null;
   readonly flagAlertedAt: Date | null;
+  readonly acknowledgedAt: Date | null;
 }
 
 export interface ReportMessage {

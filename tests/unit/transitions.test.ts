@@ -58,7 +58,9 @@ const ALLOWED_CHECK_IN: readonly (readonly [CheckInState, CheckInState])[] = [
   ['scheduled', 'prompted'],
   ['prompted', 'confirmed'],
   ['prompted', 'flagged'],
+  ['flagged', 'acknowledged'],
   ['flagged', 'confirmed'],
+  ['acknowledged', 'confirmed'],
 ];
 
 const JOURNEY_FROM: readonly (JourneyState | null)[] = [null, ...journeyState.enumValues];

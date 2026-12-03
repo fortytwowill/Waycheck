@@ -12,31 +12,41 @@ webhooks, Voice Confirmation (Monitor and Traveller), Fallback lists, the
 time-zone guard, the Live Board, **Console slice 1** — Better Auth (magic link,
 organizations as Companies per ADR 0004), the role gate, and the Live Board
 page with staleness and health banners — plus the Console issues below marked
-**Built**: C2 close, C3, C5, S1 and S3's SMS approval flow. `bun run seed`
-bootstraps the organization and two sign-in identities.
+**Built**: C2 acknowledge and close, C3, C5, S1 and S3's SMS approval flow.
+`bun run seed` bootstraps the organization and two sign-in identities.
 
-Still open, in priority order: C2 acknowledge, C4, S2, S4, S5.
+Still open, in priority order: C4, S2, S4, S5.
 
-## Issue C2 — Monitor acknowledge and close (acknowledge still open: highest safety value)
+## Issue C2 — Monitor acknowledge and close — **Built**
 
-**Partly built.** Close with a written reason is in: `POST
-/api/console/journeys/:journeyId/close`, role-gated, with the Live Board action.
-Acknowledge is not built: no `/api/console/check-ins/:id/acknowledge` route, no
-`flagged → acknowledged` edge in `transitions.ts`, and no amber state on the
-board. Until it lands a flag can sit with nobody recorded as acting on it.
+Close with a written reason: `POST /api/console/journeys/:journeyId/close`,
+role-gated, with the Live Board action.
 
-A Flagged Check-in stays flagged with nobody acting on it. Give the Monitor:
+Acknowledge: `POST /api/console/journeys/:journeyId/acknowledge`, role-gated
+(Monitors and Admins). It is keyed by Journey, like close and add-time, because
+the Live Board row is per Journey, and it acknowledges every flagged Check-in on
+that Journey in one transaction. It moves each `flagged → acknowledged` through
+`transitions.ts`, sets `acknowledged_at` once, and answers 200 on a repeat press
+with `alreadyAcknowledged`. It answers 409 when nothing is flagged. The Journey
+stays underway and the Traveller is not texted. The Live Board shows an amber
+"Acknowledged" badge, and the row menu offers "Acknowledge (I am calling)" only
+when the row has flagged Check-ins. A late OK still confirms an acknowledged
+Check-in (`acknowledged → confirmed`). The timeline records the acknowledgement.
 
-- On the Live Board row: **Acknowledge** (I am calling; still open) and **Close
-  with a written reason** (mandatory textarea; built). Acknowledge will be the
-  route `POST /api/console/check-ins/:id/acknowledge`, role-gated, writing through
-  `transitions.ts` (new edge `flagged → acknowledged`). Close is the journey
-  route above, writing through `transitions.ts`.
-- An Acknowledged state on the board (amber) and the Monitor's SMS alert text
-  gains "reply ACK to acknowledge" later — v1 keeps acknowledge in the Console
-  only.
-- Tests: acknowledge once (idempotent), close requires a reason, a traveller
-  late-OK still confirms a flagged check-in, gate rejects `member` role.
+Not built: the SMS "reply ACK" path. v1 keeps acknowledge in the Console only.
+
+The original spec, with what shipped:
+
+- Live Board row: **Acknowledge** and **Close with a written reason**. Both
+  are built; Acknowledge is journey-keyed, see above.
+- Amber "Acknowledged" state on the board and in the flags column. The SMS
+  "reply ACK" text is not built.
+- Tests: acknowledge once and repeat presses are no-ops, and a 409 when nothing
+  is flagged (`console-journeys`); close requires a note (`console-journeys`);
+  `acknowledged → confirmed` is an allowed edge (`transitions`). The gate
+  refuses an Approver and a visitor with no organization on all three routes
+  (`console-journeys`). No test yet drives a late OK on an acknowledged Check-in
+  end to end.
 
 ## Issue C3 — Settings page and per-Company credentials (ADR 0001) — **Built**
 

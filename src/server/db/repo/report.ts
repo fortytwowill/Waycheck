@@ -183,9 +183,10 @@ export function readCheckInsFor(exec: Executor, where: SQL): Promise<readonly Re
       voice_called_at: RawTimestamp | null;
       replied_at: RawTimestamp | null;
       flag_alerted_at: RawTimestamp | null;
+      acknowledged_at: RawTimestamp | null;
     }>(sql`
       select c.journey_id, t.name as traveller_name, c.seq, c.total, c.due_at, c.state,
-             c.prompt_sent_at, c.voice_called_at, c.replied_at, c.flag_alerted_at
+             c.prompt_sent_at, c.voice_called_at, c.replied_at, c.flag_alerted_at, c.acknowledged_at
       from check_in c
       join journey j on j.id = c.journey_id
       join person t on t.id = j.traveller_id
@@ -204,6 +205,7 @@ export function readCheckInsFor(exec: Executor, where: SQL): Promise<readonly Re
         voiceCalledAt: toDateOrNull(r.voice_called_at),
         repliedAt: toDateOrNull(r.replied_at),
         flagAlertedAt: toDateOrNull(r.flag_alerted_at),
+        acknowledgedAt: toDateOrNull(r.acknowledged_at),
       })),
     );
 }

@@ -176,6 +176,13 @@
       "when": 1795817540730,
       "tag": "0024_remove_company_sentry_dsn",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796308500191,
+      "tag": "0025_check_in_acknowledged",
+      "breakpoints": true
     }
   ]
 }

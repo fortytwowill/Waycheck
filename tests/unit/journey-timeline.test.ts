@@ -38,7 +38,7 @@ const detail: JourneyDetail = {
   journey,
   zone: 'America/Edmonton',
   checkIns: [
-    { journeyId: 'j1', travellerName: 'Taylor Traveller', seq: 1, total: 1, dueAt: at(60), state: 'flagged', promptSentAt: at(60), voiceCalledAt: null, repliedAt: null, flagAlertedAt: at(75) },
+    { journeyId: 'j1', travellerName: 'Taylor Traveller', seq: 1, total: 1, dueAt: at(60), state: 'flagged', promptSentAt: at(60), voiceCalledAt: null, repliedAt: null, flagAlertedAt: at(75), acknowledgedAt: null },
   ],
   extensions: [
     {
@@ -77,6 +77,20 @@ describe('buildJourneyTimeline', () => {
     expect(byTitle['Closed by Morgan Monitor']).toMatchObject({ tone: 'good', detail: 'Called, arrived safe' });
     expect(byTitle['Arrival Extension by Morgan Monitor']?.detail).toBe(
       'New expected arrival 15:00 (America/Edmonton). Reason: Traffic at Airdrie. Risk Score 5 → 6.',
+    );
+  });
+
+  // protects: a Monitor's acknowledgement shows on the timeline, so the record says someone is calling
+  // fails_when: an acknowledged Check-in leaves no trace in the story
+  // no_claim: does not cover the amber badge on the board
+  it('records a Monitor acknowledgement on the timeline', () => {
+    const acknowledged = {
+      ...detail,
+      checkIns: [{ ...detail.checkIns[0]!, state: 'acknowledged', acknowledgedAt: at(80) }],
+    };
+
+    expect(buildJourneyTimeline(acknowledged).map((e) => e.title)).toContain(
+      'Check-in 1 of 1 acknowledged by the Monitor',
     );
   });
 

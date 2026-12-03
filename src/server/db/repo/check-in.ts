@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { assertCheckInTransition } from '../../domain/transitions';
 import type { Executor } from '../client';
@@ -36,13 +36,18 @@ export async function findById(exec: Executor, checkInId: string): Promise<Check
 }
 
 /**
- * The Check-in a Traveller's `OK` answers: the one still `prompted`, or a
- * `flagged` one a late `OK` can still confirm. Ordered by sequence so an `OK`
- * answers the oldest outstanding Check-in rather than an arbitrary row.
+ * The Check-in a Traveller's `OK` answers.
  *
- * Two Check-ins are never awaiting an answer at once in the slice, because the
- * reply window is shorter than the interval between them. The order is here so
- * that a shorter window in a later issue degrades predictably.
+ * The `prompted` one wins, because that is the message the Traveller was just
+ * sent and is replying to. Without that preference an older `flagged` or
+ * `acknowledged` Check-in would take the reply and the fresh prompt would
+ * escalate to the Monitor even though the Traveller answered — a false alarm.
+ *
+ * With nothing prompted, the oldest `flagged` or `acknowledged` one takes the
+ * late `OK`, by sequence, so the alert that already went out is resolved by the
+ * latest possible answer. Two `prompted` Check-ins cannot exist at once in the
+ * slice (the reply window is shorter than the interval), but the order still
+ * degrades predictably if that changes.
  */
 export async function findAwaitingReply(
   exec: Executor,
@@ -51,8 +56,13 @@ export async function findAwaitingReply(
   const [row] = await exec
     .select()
     .from(checkIn)
-    .where(and(eq(checkIn.journeyId, journeyId), inArray(checkIn.state, ['prompted', 'flagged'])))
-    .orderBy(asc(checkIn.seq));
+    .where(
+      and(
+        eq(checkIn.journeyId, journeyId),
+        inArray(checkIn.state, ['prompted', 'flagged', 'acknowledged']),
+      ),
+    )
+    .orderBy(sql`case when ${checkIn.state} = 'prompted' then 0 else 1 end`, asc(checkIn.seq));
   return row;
 }
 
@@ -185,6 +195,7 @@ export interface CheckInPatch {
   readonly promptSentAt?: Date;
   readonly repliedAt?: Date;
   readonly flagAlertedAt?: Date;
+  readonly acknowledgedAt?: Date;
   readonly reprompted?: boolean;
 }
 
