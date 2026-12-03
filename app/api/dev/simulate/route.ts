@@ -36,8 +36,17 @@ function syntheticSid(): string {
 
 export async function POST(request: Request): Promise<Response> {
   const denial = devRouteDenial(request);
-  if (denial) {
-    return denial;
+  if (denial) return denial;
+  // Block cross-site form submissions: a malicious page the developer visits
+  // could otherwise POST here with a spoofed Host. Same-origin requests from
+  // the dev console itself always send one of these headers.
+  const origin = request.headers.get('origin');
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+    return Response.json({ error: 'cross-origin simulate requests are refused' }, { status: 403 });
+  }
+  if (secFetchSite && secFetchSite !== 'same-origin') {
+    return Response.json({ error: 'simulate accepts only same-origin requests' }, { status: 403 });
   }
 
   const form = await request.formData();

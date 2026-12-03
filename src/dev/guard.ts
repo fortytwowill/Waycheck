@@ -77,6 +77,11 @@ export function devLogger(): Logger {
 /**
  * The host a route handler was reached on. Next.js builds `request.url` from the
  * incoming request, so its host is the Host header the client sent.
+ *
+ * shortcut: Host is client-controlled and does NOT prove the request came from
+ * this machine. It is kept as a second-line defence only; bind `next dev` to
+ * loopback or require a DEV_TOOLS_TOKEN for real locality. Upgrade when a
+ * shared dev instance runs with real Traveller data.
  */
 export function requestHost(request: Request): string {
   return request.headers.get('host') ?? new URL(request.url).host;
