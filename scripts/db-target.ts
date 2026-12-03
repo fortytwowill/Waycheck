@@ -26,14 +26,16 @@ export function readEnvFile(path = '.env'): Record<string, string> {
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
-/** Whether two connection strings name the same database, loopback spellings aside. */
+/** Whether two connection strings name the same database, loopback spellings and the default port aside. */
 export function sameDatabase(a: string, b: string): boolean {
   try {
     const left = new URL(a);
     const right = new URL(b);
     const hostA = LOOPBACK.has(left.hostname) ? 'loopback' : left.hostname;
     const hostB = LOOPBACK.has(right.hostname) ? 'loopback' : right.hostname;
-    return hostA === hostB && left.port === right.port && left.pathname === right.pathname;
+    const portA = left.port || '5432';
+    const portB = right.port || '5432';
+    return hostA === hostB && portA === portB && left.pathname === right.pathname;
   } catch {
     return a === b;
   }
@@ -54,7 +56,7 @@ export function databaseTargetProblem(input: DatabaseTargetInput): string | null
   // `.env` asking for the test database is a deliberate local setup.
   const local = input.file.DATABASE_URL;
   if (!local || sameDatabase(local, test)) return null;
-  return `refusing to run against the test database: DATABASE_URL is exported as ${mask(input.exported)}, which overrides .env. Run 'unset DATABASE_URL' to use .env, or set ALLOW_TEST_DB=1 if this is deliberate.`;
+  return `refusing to run against the test database: DATABASE_URL is exported as ${describeDatabase(input.exported)}, which overrides .env. Run 'unset DATABASE_URL' to use .env, or set ALLOW_TEST_DB=1 if this is deliberate.`;
 }
 
 /** Throws when the shell's `DATABASE_URL` would defeat this checkout's `.env`. */
@@ -70,13 +72,16 @@ export function assertLocalDatabaseTarget(script: string): void {
   }
 }
 
-/** A connection string without its password, for a message a user will paste. */
-function mask(url: string): string {
+/**
+ * `host:port/database` for the message. Built from parts, never from the input
+ * string, so a password in the userinfo or the query cannot reach the terminal
+ * or a log.
+ */
+export function describeDatabase(url: string): string {
   try {
     const parsed = new URL(url);
-    if (parsed.password) parsed.password = '***';
-    return parsed.toString();
+    return `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ''}${parsed.pathname}`;
   } catch {
-    return url;
+    return 'a connection string that could not be parsed';
   }
 }

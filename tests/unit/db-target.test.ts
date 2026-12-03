@@ -74,6 +74,49 @@ describe('sameDatabase', () => {
     expect(sameDatabase(TEST_DB, 'postgres://u:p@localhost:5434/waycheck_test')).toBe(false);
     expect(sameDatabase(TEST_DB, DEV_DB)).toBe(false);
   });
+
+  // protects: an omitted port is the Postgres default, so the guard still fires
+  // fails_when: 'postgres://h/db' and 'postgres://h:5432/db' compare as different databases
+  it('treats an omitted port as 5432', () => {
+    expect(sameDatabase('postgres://h/waycheck_test', 'postgres://h:5432/waycheck_test')).toBe(true);
+    expect(sameDatabase('postgres://h/waycheck_test', 'postgres://h:5433/waycheck_test')).toBe(false);
+  });
+});
+
+describe('the refusal message', () => {
+  // protects: the message is pasted into issues, so no password may appear in it
+  // fails_when: a userinfo or query-string password reaches the message
+  it('never echoes a password, from the userinfo or the query', () => {
+    for (const exported of [
+      'postgres://waycheck:sekret@localhost:5433/waycheck_test',
+      'postgres://localhost:5433/waycheck_test?password=sekret',
+      'postgres://waycheck:sekret@localhost:5433/waycheck_test?sslpassword=sekret',
+    ]) {
+      const problem = databaseTargetProblem({
+        exported,
+        exportedTest: TEST_DB,
+        file: FILE,
+        allowTest: false,
+      });
+
+      expect(problem).toContain('localhost:5433/waycheck_test');
+      expect(problem).not.toContain('sekret');
+    }
+  });
+
+  // protects: an unparseable value must not be echoed either
+  // fails_when: the raw string is returned when the URL cannot be parsed
+  it('does not echo a value that cannot be parsed', () => {
+    const problem = databaseTargetProblem({
+      exported: 'not a url with sekret in it',
+      exportedTest: 'not a url with sekret in it',
+      file: FILE,
+      allowTest: false,
+    });
+
+    expect(problem).toContain('could not be parsed');
+    expect(problem).not.toContain('sekret');
+  });
 });
 
 describe('readEnvFile', () => {
