@@ -22,6 +22,14 @@ text message.
 |---|---|
 | ![Waycheck sign-in page in light theme](docs/img/sign-in-light.png) | ![Waycheck sign-in page in dark theme](docs/img/sign-in.png) |
 
+| Live Board | Reports |
+|---|---|
+| ![Live Board showing an underway Journey with its risk score](docs/img/console-live-board.png) | ![Reports page with Journey totals and a per-Journey table](docs/img/console-reports.png) |
+
+| Travellers |
+|---|
+| ![Travellers page with the invitation form and Traveller list](docs/img/console-travellers.png) |
+
 ## Not yet safe for a real Traveller
 
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
