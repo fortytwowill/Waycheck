@@ -6,7 +6,7 @@ Written in the `/spec` issue format so it can be filed as the first GitHub issue
 
 Companies need to know that a person driving alone is still fine. The full design is in `SPEC.md`. This slice proves the core loop end to end on the smallest surface: a Traveller declares a Journey by text, starts it, answers Check-ins, and the Monitor is told by text when a Check-in or Arrival is missed. Everything rides on durable timers and a transactional outbox, which are the parts that are hardest to retrofit.
 
-**This slice is not safe for real travellers.** As scoped it had no Watchdog, no Voice Confirmation, no Live Board and no Undelivered Alert handling. The Watchdog, Voice Confirmation and the Undelivered Alert have since been built as the child issues listed below, and the Live Board has only its data layer, so the warning still stands until the Console lands. Test phone numbers only.
+**This slice is not safe for real travellers.** As scoped it had no Watchdog, no Voice Confirmation, no Live Board and no Undelivered Alert handling. The Watchdog, Voice Confirmation, the Undelivered Alert and the Console (Live Board, Reports, Settings, Travellers) have since been built as the child issues listed below. The warning still stands for one reason: Monitor acknowledge is not built (see `docs/BUILD-PLAN-CONSOLE.md`, issue C2). Test phone numbers only.
 
 ## Current state
 
@@ -143,17 +143,20 @@ which confirms through the same function the inbound `OK` path uses.
 
 Fallback lists are **done**: the `fallback` table, the per-person ladder in
 `nextEscalation`, and the escalation reading a position directly so a list edited
-mid-escalation cannot change which person a rung meant. Nothing manages the list
-yet; that is the Settings page.
+mid-escalation cannot change which person a rung meant. The Settings page now
+manages the list (the Contacts card).
 
-The Live Board's **data layer** is done and tested, with no HTTP surface on
-purpose: the board lists where people are driving and the numbers to reach them,
-so it must not be served before Better Auth and the role model exist.
-`readLiveBoard` returns the rows and the health the banner needs; the staleness
-and health rules are pure functions in `src/server/domain/live-board.ts`. What
-remains for the Live Board is Better Auth, the role gate and the page.
+The Live Board is **done**: `readLiveBoard` returns the rows and the health the
+banner needs, the staleness and health rules are pure functions in
+`src/server/domain/live-board.ts`, and the page sits behind Better Auth and the
+role gate at `/console/live-board`. The Console also ships Reports, Settings
+(per-Company credentials, Fallback contacts, email, sources, watchdog) and
+Travellers enrolment. The Bug Report footer is built too.
 
-Still to come: the Console, which is Better Auth, the role gate and the Live Board page; Service credentials and the Settings page, which also brings Fallback list management and per-Company encrypted Twilio credentials; the hourly per-Company messaging health check, which cannot be tested until those credentials exist; Routes and the Daylight Window; Risk Score and Approval; Incidents; Reports; the theme toggle and the Bug Report footer.
+Still to come: Monitor acknowledge (C2), the hourly per-Company messaging health
+check (C4), the Daylight Window (S2), Routes and Maps (S4), and Incidents (S5).
+Risk Score is built (S1); Approval is partly built (S3), see
+`docs/BUILD-PLAN-CONSOLE.md` for what is verified.
 
 ## Related
 
