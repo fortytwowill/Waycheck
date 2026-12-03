@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import { devDeps } from '@/dev/deps';
-import { devLogger, devRouteDenial } from '@/dev/guard';
+import { devLogger, devRouteDenial, requestHost } from '@/dev/guard';
 import { findSimulationTarget } from '@/dev/queries';
 import { handleInbound } from '@/server/inbound/handle-inbound';
 
@@ -40,10 +40,21 @@ export async function POST(request: Request): Promise<Response> {
   // Block cross-site form submissions: a malicious page the developer visits
   // could otherwise POST here with a spoofed Host. Same-origin requests from
   // the dev console itself always send one of these headers.
+  // The Origin must name the host this request arrived on, so a page served by
+  // any other server — another local app on a different port included — cannot
+  // drive the simulator either.
   const origin = request.headers.get('origin');
   const secFetchSite = request.headers.get('sec-fetch-site');
-  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
-    return Response.json({ error: 'cross-origin simulate requests are refused' }, { status: 403 });
+  if (origin !== null) {
+    let originHost: string | null = null;
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      originHost = null;
+    }
+    if (originHost === null || originHost !== requestHost(request)) {
+      return Response.json({ error: 'cross-origin simulate requests are refused' }, { status: 403 });
+    }
   }
   if (secFetchSite && secFetchSite !== 'same-origin') {
     return Response.json({ error: 'simulate accepts only same-origin requests' }, { status: 403 });

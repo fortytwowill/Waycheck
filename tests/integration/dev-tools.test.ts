@@ -168,13 +168,51 @@ describe('dev routes', () => {
     expect(body.messages.map((row) => row.purpose)).toContain('checkin_prompt');
   });
 
-  function simulatePost(origin: string, form: Readonly<Record<string, string>>): Request {
+  function simulatePost(
+    origin: string,
+    form: Readonly<Record<string, string>>,
+    requestOrigin?: string,
+  ): Request {
     const body = new FormData();
     for (const [key, value] of Object.entries(form)) {
       body.set(key, value);
     }
-    return new Request(`${origin}/api/dev/simulate`, { method: 'POST', body });
+    return new Request(`${origin}/api/dev/simulate`, {
+      method: 'POST',
+      body,
+      ...(requestOrigin ? { headers: { origin: requestOrigin } } : {}),
+    });
   }
+
+  // protects: a page served by another local dev server cannot drive the simulator
+  // fails_when: an Origin on a different local port is accepted
+  // no_claim: does not cover the browser's own form encoding
+  it('refuses a simulated text from another local port', async () => {
+    setFlag('true');
+    const response = await POST(
+      simulatePost(
+        `http://${LOCAL_HOST}`,
+        { personId: fixture.traveller.id, body: 'JOURNEY' },
+        'http://localhost:8080',
+      ),
+    );
+    expect(response.status).toBe(403);
+  });
+
+  // protects: the dev console's own form still works
+  // fails_when: the same-origin request is refused
+  // no_claim: does not cover the rendered page
+  it('accepts a simulated text from the console’s own origin', async () => {
+    setFlag('true');
+    const response = await POST(
+      simulatePost(
+        `http://${LOCAL_HOST}`,
+        { personId: fixture.traveller.id, body: 'JOURNEY' },
+        `http://${LOCAL_HOST}`,
+      ),
+    );
+    expect(response.status).toBe(303);
+  });
 
   it('refuses a simulated text when the flag is off', async () => {
     setFlag('false');
