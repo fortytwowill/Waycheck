@@ -117,6 +117,21 @@ describe('the refusal message', () => {
     expect(problem).toContain('could not be parsed');
     expect(problem).not.toContain('sekret');
   });
+
+  // protects: a URL without `//` parses its userinfo into the path
+  // fails_when: the path is echoed and carries the password with it
+  it('does not echo the path of a URL without a host', () => {
+    const exported = 'postgres:waycheck:sekret@localhost:5433/waycheck_test';
+    const problem = databaseTargetProblem({
+      exported,
+      exportedTest: exported,
+      file: FILE,
+      allowTest: false,
+    });
+
+    expect(problem).toContain('without a host');
+    expect(problem).not.toContain('sekret');
+  });
 });
 
 describe('readEnvFile', () => {

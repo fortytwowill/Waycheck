@@ -73,13 +73,17 @@ export function assertLocalDatabaseTarget(script: string): void {
 }
 
 /**
- * `host:port/database` for the message. Built from parts, never from the input
- * string, so a password in the userinfo or the query cannot reach the terminal
- * or a log.
+ * `host:port/database` for the message. Built from parsed parts, never from the
+ * input string, so a password in the userinfo or the query cannot reach the
+ * terminal or a log. A value without an authority (`postgres:user:pass@host/db`
+ * puts the userinfo in the path) is not described at all.
  */
 export function describeDatabase(url: string): string {
   try {
     const parsed = new URL(url);
+    if (!parsed.hostname) {
+      return 'a connection string without a host';
+    }
     return `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ''}${parsed.pathname}`;
   } catch {
     return 'a connection string that could not be parsed';
