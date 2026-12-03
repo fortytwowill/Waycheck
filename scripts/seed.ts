@@ -1,4 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
+import { assertLocalDatabaseTarget } from './db-target';
 import { systemClock } from '../src/server/clock';
 import { getDb } from '../src/server/db/client';
 import {
@@ -46,6 +47,7 @@ const FALLBACK = {
 } as const;
 
 async function main(): Promise<void> {
+  assertLocalDatabaseTarget('seed');
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error('DATABASE_URL is required. Copy .env.example to .env.');

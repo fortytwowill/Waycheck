@@ -1,5 +1,7 @@
 import { defineConfig } from 'drizzle-kit';
 
+import { assertLocalDatabaseTarget } from './scripts/db-target';
+
 /**
  * Migrations are generated, reviewed and committed. Never edit an applied
  * migration, and never run `drizzle-kit push` against a shared database
@@ -9,6 +11,7 @@ import { defineConfig } from 'drizzle-kit';
  * src/server/config.ts: drizzle-kit runs as its own process before the app
  * exists, and importing the app config would pull in validation it does not need.
  */
+assertLocalDatabaseTarget('db:migrate');
 const url = process.env.DATABASE_URL;
 
 if (!url) {
