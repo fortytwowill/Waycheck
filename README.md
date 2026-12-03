@@ -35,15 +35,19 @@ text message.
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
 `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
 numbers only. Do not point Waycheck at a real Twilio number, and do not enrol
-a real Traveller, until the rest of the Console lands (Monitor acknowledge,
-Approver alerts).
+a real Traveller, until the one gap left in the Console is closed: a Monitor
+cannot yet **acknowledge** a Flagged Check-in from the Live Board (there is no
+`/api/console/check-ins/:id/acknowledge` route), so a flag can sit with nobody
+recorded as acting on it. See `docs/BUILD-PLAN-CONSOLE.md`, issue C2.
 
-The Console exists: magic-link sign-in (`/sign-in`) and, for Monitors and
-Admins, the **Live Board** at `/console/live-board` — every Journey underway
+The Console otherwise exists: magic-link sign-in (`/sign-in`) and, for Monitors
+and Admins, the **Live Board** at `/console/live-board` — every Journey underway
 with its Check-ins, refreshed every 15 seconds, with staleness and
 worker-health banners — plus **Reports**, **Settings** (per-Company email,
 source and watchdog credentials) and **Travellers** enrolment management, with
-Monitor journey close, extension and risk review from the board.
+Monitor journey close, arrival extension and risk review from the board. When
+an extension raises the Risk Score above the threshold, an Approver is asked by
+SMS.
 
 `bun run seed` creates two sign-in identities waiting for their first magic
 link (`owner@example.com` = Admin, `monitor@example.com` = Monitor); locally
