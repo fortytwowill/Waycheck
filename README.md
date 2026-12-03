@@ -27,16 +27,19 @@ text message.
 `SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
 `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
 numbers only. Do not point Waycheck at a real Twilio number, and do not enrol
-a real Traveller, until the rest of the Console lands (Settings with per-Company
-credentials, Monitor acknowledge/close, Approver alerts).
+a real Traveller, until the rest of the Console lands (Monitor acknowledge,
+Approver alerts).
 
-The Console's first slice exists: magic-link sign-in (`/sign-in`) and the
-**Live Board** at `/console/live-board` for Monitors and Admins — every
-Journey underway with its Check-ins, refreshed every 15 seconds, with
-staleness and worker-health banners. `bun run seed` creates two sign-in
-identities waiting for their first magic link (`owner@example.com` = Admin,
-`monitor@example.com` = Monitor); locally the link lands in Mailpit
-(`bun run dev:tools`, inbox `127.0.0.1:8025`).
+The Console exists: magic-link sign-in (`/sign-in`) and, for Monitors and
+Admins, the **Live Board** at `/console/live-board` — every Journey underway
+with its Check-ins, refreshed every 15 seconds, with staleness and
+worker-health banners — plus **Reports**, **Settings** (per-Company email,
+source and watchdog credentials) and **Travellers** enrolment management, with
+Monitor journey close, extension and risk review from the board.
+
+`bun run seed` creates two sign-in identities waiting for their first magic
+link (`owner@example.com` = Admin, `monitor@example.com` = Monitor); locally
+the link lands in Mailpit (`bun run dev:tools`, inbox `127.0.0.1:8025`).
 
 ## Documentation
 
