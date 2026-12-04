@@ -1,6 +1,6 @@
 import { defineConfig } from 'drizzle-kit';
 
-import { assertLocalDatabaseTarget } from './scripts/db-target';
+import { assertLocalDatabaseTarget } from './src/server/db/target';
 
 /**
  * Migrations are generated, reviewed and committed. Never edit an applied

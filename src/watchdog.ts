@@ -1,5 +1,6 @@
 import { MS_PER_SECOND, systemClock } from './server/clock';
 import { getConfig } from './server/config';
+import { assertLocalDatabaseTarget } from './server/db/target';
 import { startErrorReporting } from './server/error-reporting';
 import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
@@ -38,6 +39,7 @@ async function pingDeadman(url: string): Promise<void> {
 async function main(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
   startTracing('watchdog');
+  assertLocalDatabaseTarget('watchdog');
   const config = getConfig();
 
   // No-op unless SENTRY_DSN is set (.env.example).

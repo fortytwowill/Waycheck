@@ -4,7 +4,7 @@
 
 vitest, real Postgres from Docker Compose (`db-test` service on port 5433, `DATABASE_URL_TEST`), no network access. A test that needs the internet is a bug in the test.
 
-`bun run db:migrate` and `bun run seed` refuse to run when the shell exports `DATABASE_URL` as the test database while `.env` names a different one: Bun's `--env-file` never overrides an exported variable, so a `DATABASE_URL` left over from a test run would silently migrate the wrong database. Run `unset DATABASE_URL` to use `.env`, or pass `ALLOW_TEST_DB=1` to target the test database on purpose. CI configs export both variables on one database and ship no `.env`, so they are unaffected.
+`bun run db:migrate`, `bun run seed`, and the four process entry points (`dev`, `worker`, `watchdog`, `sim`) refuse to run when the shell exports `DATABASE_URL` as the test database while `.env` names a different one: Bun's `--env-file` never overrides an exported variable, so a `DATABASE_URL` left over from a test run would silently point the process at the wrong database. Run `unset DATABASE_URL` to use `.env`, or pass `ALLOW_TEST_DB=1` to target the test database on purpose. CI configs export both variables on one database and ship no `.env`, so they are unaffected.
 
 ## Layers
 

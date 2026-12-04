@@ -18,6 +18,11 @@ export async function register(): Promise<void> {
   // No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set (docs/.env.example).
   startTracing('web');
 
+  // A DATABASE_URL left over from a test run would point the web process at the
+  // test database, because Bun's --env-file cannot override an exported variable.
+  const { assertLocalDatabaseTarget } = await import('./src/server/db/target');
+  assertLocalDatabaseTarget('web');
+
   const { getConfig } = await import('./src/server/config');
   const config = getConfig();
 

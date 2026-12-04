@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { assertLocalDatabaseTarget } from './db-target';
+import { assertLocalDatabaseTarget } from '../src/server/db/target';
 import { systemClock } from '../src/server/clock';
 import { getDb } from '../src/server/db/client';
 import {

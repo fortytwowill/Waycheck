@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { systemClock } from '../src/server/clock';
 import { getConfig } from '../src/server/config';
+import { assertLocalDatabaseTarget } from '../src/server/db/target';
 import { getDb } from '../src/server/db/client';
 import { company, messageLog } from '../src/server/db/schema';
 import type { Deps } from '../src/server/deps';
@@ -52,6 +53,7 @@ function readArgs(): z.infer<typeof argsSchema> {
 }
 
 async function main(): Promise<void> {
+  assertLocalDatabaseTarget('sim');
   const args = readArgs();
   const config = getConfig();
   const { db, close } = getDb(config.databaseUrl);

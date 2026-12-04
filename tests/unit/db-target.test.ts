@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { databaseTargetProblem, readEnvFile, sameDatabase } from '../../scripts/db-target';
+import { databaseTargetProblem, readEnvFile, sameDatabase } from '../../src/server/db/target';
 
 const TEST_DB = 'postgres://waycheck:waycheck@localhost:5433/waycheck_test';
 const DEV_DB = 'postgres://waycheck:waycheck@localhost:5434/waycheck';
