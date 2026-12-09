@@ -44,6 +44,11 @@ export async function findCompanyById(
   return row;
 }
 
+/** Every Company, oldest first, for the scheduled health check. */
+export async function listCompanies(exec: Executor): Promise<readonly Company[]> {
+  return exec.select().from(company).orderBy(asc(company.createdAt));
+}
+
 /** Sets the number a Company's texts and calls are sent from, and routed by. */
 export async function setCompanySmsNumber(
   exec: Executor,

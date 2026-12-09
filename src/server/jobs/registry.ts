@@ -11,6 +11,7 @@ import { runDeclarationExpire } from './handlers/declaration-expire';
 import { runMessageConfirm } from './handlers/message-confirm';
 import { runMessageSend } from './handlers/message-send';
 import { runMessageSweep } from './handlers/message-sweep';
+import { runMessagingCheck } from './handlers/messaging-check';
 import { runReadyExpire } from './handlers/ready-expire';
 import { runSourceCheck } from './handlers/source-check';
 
@@ -46,5 +47,7 @@ export function createRegistry(deps: Deps): HandlerRegistry {
       withSpan('job approval.timeout', () => runApprovalTimeout(deps, payload)),
     'sources.check': (payload) =>
       withSpan('job sources.check', () => runSourceCheck(deps, payload)),
+    'messaging.check': (payload) =>
+      withSpan('job messaging.check', () => runMessagingCheck(deps, payload)),
   };
 }

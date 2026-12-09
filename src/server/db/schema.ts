@@ -668,6 +668,26 @@ export const outage = pgTable(
   ],
 );
 
+/**
+ * The hourly messaging health check's latest verdict for one Company. `failingSince`
+ * is set while the check fails and marks when the current run of failures began, so
+ * the recovery mail can say how long it lasted.
+ */
+export const messagingHealth = pgTable(
+  'messaging_health',
+  {
+    companyId: uuid('company_id')
+      .primaryKey()
+      .references(() => company.id, { onDelete: 'cascade' }),
+    ok: boolean('ok').notNull(),
+    detail: text('detail').notNull(),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+    failingSince: timestamp('failing_since', { withTimezone: true }),
+    updatedAt,
+  },
+  (t) => [check('messaging_health_failing_since', sql`(${t.ok}) = (${t.failingSince} is null)`)],
+);
+
 export type Company = typeof company.$inferSelect;
 export type NewCompany = typeof company.$inferInsert;
 export type Person = typeof person.$inferSelect;
@@ -888,6 +908,7 @@ export const allTables = [
   person,
   company,
   outage,
+  messagingHealth,
   heartbeat,
   bugReport,
   tzBaseline,

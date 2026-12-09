@@ -81,18 +81,20 @@ export type BoardStatus = 'ok' | 'warning' | 'critical';
  * What the health banner's icon says: how worried a Monitor should be.
  *
  * `critical`: the board cannot vouch for what it shows (the last refresh
- * failed) or the Watchdog has declared Degraded Mode (an outage is open).
- * `warning`: no outage is open yet, but the worker's beat is late or has never
- * been seen, so monitoring cannot be confirmed. `ok` is the only verdict that
- * says Waycheck is watching.
+ * failed), the Watchdog has declared Degraded Mode (an outage is open), or the
+ * Company's messaging check is failing, so no Journey can start. `warning`: no
+ * outage is open yet, but the worker's beat is late or has never been seen, so
+ * monitoring cannot be confirmed. `ok` is the only verdict that says Waycheck is
+ * watching.
  */
 export function boardStatus(input: {
   readonly heartbeatAgeSec: number | null;
   readonly staleAfterSec: number;
   readonly outageOpen: boolean;
   readonly lastRefreshFailed: boolean;
+  readonly messagingDown: boolean;
 }): BoardStatus {
-  if (input.lastRefreshFailed || input.outageOpen) {
+  if (input.lastRefreshFailed || input.outageOpen || input.messagingDown) {
     return 'critical';
   }
   return boardHealth(input) === 'healthy' ? 'ok' : 'warning';

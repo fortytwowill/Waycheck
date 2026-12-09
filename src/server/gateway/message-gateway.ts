@@ -35,6 +35,28 @@ export interface PlaceCallInput {
   readonly twimlUrl: string;
 }
 
+export interface ProbeInput {
+  /** The Company whose saved account is checked. */
+  readonly companyId: string;
+  /** The Company's SMS number, E.164: the one texts are sent from. */
+  readonly from: string;
+}
+
+/**
+ * What the provider said when asked whether a Company can send texts. `probe`
+ * never throws: a refusal or an outage is a `failed` answer, so the health check
+ * can record it.
+ */
+export type MessagingProbe =
+  | {
+      readonly kind: 'answered';
+      readonly accountStatus: string;
+      readonly numberFound: boolean;
+      readonly smsCapable: boolean;
+    }
+  | { readonly kind: 'no_credentials' }
+  | { readonly kind: 'failed'; readonly reason: string };
+
 export interface MessageGateway {
   sendSms(input: SendSmsInput): Promise<SendSmsResult>;
   /**
@@ -43,6 +65,8 @@ export interface MessageGateway {
    * phone drops texts may still answer a ring.
    */
   placeCall(input: PlaceCallInput): Promise<SendSmsResult>;
+  /** Asks the provider whether the Company's account can send from its number. */
+  probe(input: ProbeInput): Promise<MessagingProbe>;
 }
 
 /**

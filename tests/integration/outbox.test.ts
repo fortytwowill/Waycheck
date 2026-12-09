@@ -261,7 +261,11 @@ function stallingGateway(
     if (outcome instanceof Error) throw outcome;
     return { providerSid: outcome.providerSid };
   };
-  return { sendSms: answer, placeCall: answer };
+  return {
+    sendSms: answer,
+    placeCall: answer,
+    probe: () => Promise.reject(new Error('the outbox test does not check messaging')),
+  };
 }
 
 describe('a worker whose gateway call outlives its claim', () => {

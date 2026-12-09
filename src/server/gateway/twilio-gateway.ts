@@ -3,13 +3,16 @@ import twilio from 'twilio';
 import type { Config } from '../config';
 import { openCredential } from '../crypto/credentials';
 import type { Database } from '../db/client';
+import type { CompanyCredential } from '../db/schema';
 import { findCredential } from '../db/repo/credential';
 import type { Logger } from '../log';
 import { withSpan } from '../tracing';
 import {
   SendFailedError,
   type MessageGateway,
+  type MessagingProbe,
   type PlaceCallInput,
+  type ProbeInput,
   type SendSmsInput,
   type SendSmsResult,
 } from './message-gateway';
@@ -57,8 +60,7 @@ export class TwilioGateway implements MessageGateway {
    * The Twilio client for one Company's saved account. Throws before any network
    * call when the Company has no usable account, so the send is refused at once.
    */
-  async #clientFor(companyId: string): Promise<TwilioClient> {
-    const credential = await findCredential(this.#db, companyId);
+  async #clientFor(credential: CompanyCredential | undefined): Promise<TwilioClient> {
     if (!credential?.twilioAccountSid || !credential.twilioAuthTokenEncrypted) {
       throw new SendFailedError('The Company has no Twilio credentials saved in Settings.');
     }
@@ -83,7 +85,7 @@ export class TwilioGateway implements MessageGateway {
     // is distinguishable from the job that issued it. Attributes carry ids
     // only; bodies and phone numbers never enter telemetry (invariant 7).
     return withSpan('gateway.sendSms', async () => {
-      const client = await this.#clientFor(input.companyId);
+      const client = await this.#clientFor(await findCredential(this.#db, input.companyId));
       try {
         const message = await client.messages.create({
           to: input.to,
@@ -115,7 +117,7 @@ export class TwilioGateway implements MessageGateway {
 
   async placeCall(input: PlaceCallInput): Promise<SendSmsResult> {
     return withSpan('gateway.placeCall', async () => {
-      const client = await this.#clientFor(input.companyId);
+      const client = await this.#clientFor(await findCredential(this.#db, input.companyId));
       try {
         const call = await client.calls.create({
           to: input.to,
@@ -141,5 +143,31 @@ export class TwilioGateway implements MessageGateway {
         throw new SendFailedError(`Twilio refused the call: ${reason}`);
       }
     });
+  }
+
+  /**
+   * Asks Twilio whether the Company's account is active and whether its number is
+   * in it and can send SMS. Records a refusal rather than throwing it: that is
+   * what the health check exists to report.
+   */
+  async probe(input: ProbeInput): Promise<MessagingProbe> {
+    const credential = await findCredential(this.#db, input.companyId);
+    if (!credential?.twilioAccountSid || !credential.twilioAuthTokenEncrypted) {
+      return { kind: 'no_credentials' };
+    }
+
+    try {
+      const client = await this.#clientFor(credential);
+      const account = await client.api.account.fetch();
+      const numbers = await client.incomingPhoneNumbers.list({ phoneNumber: input.from, limit: 1 });
+      return {
+        kind: 'answered',
+        accountStatus: account.status,
+        numberFound: numbers.length > 0,
+        smsCapable: numbers[0]?.capabilities.sms === true,
+      };
+    } catch (error: unknown) {
+      return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    }
   }
 }

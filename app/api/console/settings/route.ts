@@ -13,6 +13,7 @@ import { E164 } from '@/server/domain/phone';
 import { noStoreJson } from '@/server/web-response';
 import { sealCredential } from '@/server/crypto/credentials';
 import { webContext } from '@/server/web-context';
+import { webDeps } from '@/server/web-deps';
 import { findCredential, upsertCredential } from '@/server/db/repo/credential';
 import { readWatchdogIntervalSec } from '@/server/db/repo/platform-setting';
 import {
@@ -103,6 +104,10 @@ export async function PUT(request: Request): Promise<Response> {
   if (outcome === 'taken') {
     return noStoreJson({ error: 'That number already belongs to another Company.' }, 409);
   }
+
+  // Checked now rather than at the next hour, so a corrected token clears START at once.
+  const deps = await webDeps();
+  await deps.enqueue('messaging.check', { companyId: access.companyId });
 
   return noStoreJson(
     {

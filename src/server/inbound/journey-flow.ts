@@ -6,6 +6,7 @@ import {
 } from '../db/repo/check-in';
 import { withdrawPendingApproval } from '../approval-flow';
 import { transitionJourney } from '../db/repo/journey';
+import { findMessagingHealth } from '../db/repo/messaging-health';
 import { findPersonById } from '../db/repo/person';
 import { findOpenOutage } from '../db/repo/watchdog';
 import type { Journey, Person } from '../db/schema';
@@ -80,6 +81,18 @@ async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
     ctx.deps.log.warn('START refused: Waycheck is in Degraded Mode', {
       journeyId: active.id,
       outageId: outage.id,
+    });
+    return;
+  }
+
+  // Same rule for a Company whose messaging check is failing: its texts would not
+  // reach anyone, so a Journey started now would be watched by nobody.
+  const health = await findMessagingHealth(ctx.exec, ctx.company.id);
+  if (health && !health.ok) {
+    await reply(ctx, 'start_refused_degraded', startRefusedDegraded(), active.id);
+    ctx.deps.log.warn("START refused: the Company's messaging health check is failing", {
+      journeyId: active.id,
+      detail: health.detail,
     });
     return;
   }

@@ -95,6 +95,9 @@ interface BoardJson {
     readonly outageSince: string | null;
     readonly watchdogNextCheckInSec: number | null;
     readonly watchdogIntervalSec: number;
+    readonly messagingDown: boolean;
+    readonly messagingDetail: string | null;
+    readonly messagingSince: string | null;
   };
   readonly readAt: string;
   /** Present on a manual refresh: whether the Watchdog answered the check request in time. */
@@ -271,6 +274,7 @@ export function LiveBoardView({
           heartbeatAgeSec: board?.health.heartbeatAgeSec ?? null,
           staleAfterSec: BOARD_STALE_AFTER_SEC,
           outageOpen: board?.health.outageOpen ?? false,
+          messagingDown: board?.health.messagingDown ?? false,
           lastRefreshFailed: lastRefreshFailed || stale,
         })
       : null;
@@ -298,6 +302,11 @@ export function LiveBoardView({
             {board?.health.outageOpen && (
               <Text size="xs" c="red">
                 · outage open
+              </Text>
+            )}
+            {board?.health.messagingDown && (
+              <Text size="xs" c="red">
+                · messaging is down: Journeys cannot start. {board.health.messagingDetail}
               </Text>
             )}
             {(lastRefreshFailed || stale) && (

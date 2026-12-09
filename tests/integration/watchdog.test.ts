@@ -327,6 +327,7 @@ describe('a text that is sent but cannot be recorded', () => {
         sendSms: async () => ({ providerSid: 'DUPLICATE-SID' }),
         // The Watchdog never places a call: Degraded Mode is a text.
         placeCall: () => Promise.reject(new Error('the Watchdog must not place calls')),
+        probe: () => Promise.reject(new Error('the Watchdog does not check messaging')),
       },
     });
 

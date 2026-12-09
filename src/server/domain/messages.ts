@@ -382,6 +382,36 @@ export function monitoringRestoredEmail(input: {
   };
 }
 
+/** To a company's Admins when its messaging check starts failing: Journeys cannot start. */
+export function messagingDownEmail(input: {
+  readonly companyName: string;
+  readonly detail: string;
+}): EmailBody {
+  return {
+    subject: `Waycheck messaging is down for ${input.companyName}`,
+    text:
+      'The test of the Twilio credentials and sending number failed.\n\n' +
+      `What it found: ${input.detail}\n\n` +
+      'Journeys cannot start while messaging is down, because nobody could be alerted. ' +
+      'Check the Twilio account and the Messaging credentials in Settings. ' +
+      'Waycheck tests again every hour and when credentials are saved.',
+  };
+}
+
+/** To a company's Admins when its messaging check passes again after failing. */
+export function messagingRestoredEmail(input: {
+  readonly companyName: string;
+  readonly since: Date;
+}): EmailBody {
+  return {
+    subject: `Waycheck messaging is working again for ${input.companyName}`,
+    text:
+      'The test of the Twilio credentials and sending number passed. ' +
+      `Messaging was down since ${input.since.toISOString()}. ` +
+      'Journeys can start again.',
+  };
+}
+
 /**
  * Why a START was refused. `SPEC.md` Reliability 8: a Journey nobody can be
  * alerted about is not safe, so the refusal is deliberate and says so.

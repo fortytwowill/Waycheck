@@ -4,6 +4,7 @@ import type { Logger } from '../log';
 import {
   SendFailedError,
   type MessageGateway,
+  type MessagingProbe,
   type PlaceCallInput,
   type SendSmsInput,
   type SendSmsResult,
@@ -36,6 +37,12 @@ export class FakeGateway implements MessageGateway {
   #failuresLeft = 0;
   #failAlways = false;
   #counter = 0;
+  #probe: MessagingProbe = {
+    kind: 'answered',
+    accountStatus: 'active',
+    numberFound: true,
+    smsCapable: true,
+  };
   /**
    * Distinguishes this gateway instance from every other. Random rather than
    * taken from the clock, because invariant 6 keeps `Date.now()` inside the
@@ -67,6 +74,15 @@ export class FakeGateway implements MessageGateway {
   succeedAlways(): void {
     this.#failAlways = false;
     this.#failuresLeft = 0;
+  }
+
+  /** Sets what `probe` answers from now on. Defaults to a healthy account. */
+  setProbe(probe: MessagingProbe): void {
+    this.#probe = probe;
+  }
+
+  async probe(): Promise<MessagingProbe> {
+    return this.#probe;
   }
 
   /** Every call that was accepted, oldest first. Failures are not recorded. */

@@ -228,6 +228,9 @@ export const JOB_RETRY_DELAY_SECONDS = 15;
 /** The sweep runs every minute, which is the resolution the outbox needs. */
 export const MESSAGE_SWEEP_CRON = '* * * * *';
 
+/** The messaging health check runs at the top of every hour. Not editable per Company. */
+export const MESSAGING_CHECK_CRON = '0 * * * *';
+
 /** Defaults for the overridable timings. Minutes. */
 const DEFAULTS = {
   // Amended from 10 by the spec decision recorded on issue #2: a driver needs

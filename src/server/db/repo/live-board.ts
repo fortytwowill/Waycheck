@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 
 import { WATCHDOG_INTERVAL_DEFAULT_SEC } from '../../config';
 import { WATCHDOG_PURPOSES_SQL } from './message-log';
+import { findMessagingHealth } from './messaging-health';
 import { toDate, toDateOrNull, type RawTimestamp } from './raw-timestamp';
 import { readWatchdogIntervalSec } from './platform-setting';
 import { findOpenOutage, readBeat, WATCHDOG_PROCESS, WORKER_PROCESS } from './watchdog';
@@ -62,6 +63,11 @@ export interface BoardHealthData {
   readonly watchdogNextCheckInSec: number | null;
   /** The interval set in Settings, which the countdown restarts from. */
   readonly watchdogIntervalSec: number;
+  /** Whether the Company's last messaging check failed, so no Journey can start. */
+  readonly messagingDown: boolean;
+  readonly messagingDetail: string | null;
+  /** When the current run of messaging failures began, or null while it passes. */
+  readonly messagingSince: Date | null;
 }
 
 export interface LiveBoard {
@@ -167,12 +173,13 @@ export async function readLiveBoard(
   now: Date,
   companyId: string,
 ): Promise<LiveBoard> {
-  const [rows, beatAt, outage, watchdogBeatAt, storedIntervalSec] = await Promise.all([
+  const [rows, beatAt, outage, watchdogBeatAt, storedIntervalSec, messaging] = await Promise.all([
     readRows(exec, companyId),
     readBeat(exec, WORKER_PROCESS),
     findOpenOutage(exec),
     readBeat(exec, WATCHDOG_PROCESS),
     readWatchdogIntervalSec(exec),
+    findMessagingHealth(exec, companyId),
   ]);
   const watchdogIntervalSec = storedIntervalSec ?? WATCHDOG_INTERVAL_DEFAULT_SEC;
 
@@ -193,6 +200,9 @@ export async function readLiveBoard(
                 MS_PER_SECOND,
             ),
       watchdogIntervalSec,
+      messagingDown: messaging?.ok === false,
+      messagingDetail: messaging?.ok === false ? messaging.detail : null,
+      messagingSince: messaging?.ok === false ? messaging.failingSince : null,
     },
     readAt: now,
   };

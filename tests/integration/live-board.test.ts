@@ -6,7 +6,14 @@ import { readLiveBoard } from '@/server/db/repo/live-board';
 import { insertOutbound } from '@/server/db/repo/message-log';
 import { insertPendingApproval } from '@/server/db/repo/approval';
 import { insertArrivalExtension } from '@/server/db/repo/arrival-extension';
-import { authUser, checkIn, journey, messageLog, type Journey } from '@/server/db/schema';
+import {
+  authUser,
+  checkIn,
+  journey,
+  messageLog,
+  messagingHealth,
+  type Journey,
+} from '@/server/db/schema';
 import { eq } from 'drizzle-orm';
 
 import {
@@ -296,5 +303,32 @@ describe('the health banner', () => {
     await recordBeat(harness.db, WATCHDOG_PROCESS, new Date(NOW.getTime() - 100_000));
     const overdue = await readLiveBoard(harness.db, NOW, fixture.company.id);
     expect(overdue.health.watchdogNextCheckInSec).toBe(-40);
+  });
+
+  /**
+   * card:
+   *   protects: a failing messaging check reaches the banner with its detail, so the
+   *     Monitor sees that no Journey can start
+   *   fails_when: a Company with a failing check reads as messaging up, or a Company
+   *     with no check reads as messaging down
+   */
+  it('shows messaging down with its detail while the check fails', async () => {
+    const before = await readLiveBoard(harness.db, NOW, fixture.company.id);
+    expect(before.health).toMatchObject({ messagingDown: false, messagingDetail: null });
+
+    await harness.db.insert(messagingHealth).values({
+      companyId: fixture.company.id,
+      ok: false,
+      detail: 'The Twilio account is suspended.',
+      checkedAt: NOW,
+      failingSince: NOW,
+    });
+
+    const failing = await readLiveBoard(harness.db, NOW, fixture.company.id);
+    expect(failing.health).toMatchObject({
+      messagingDown: true,
+      messagingDetail: 'The Twilio account is suspended.',
+      messagingSince: NOW,
+    });
   });
 });
