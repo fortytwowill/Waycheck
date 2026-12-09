@@ -2,7 +2,7 @@
 
 Terms are defined in `GLOSSARY.md`. Decisions with lasting cost are in `docs/adr/`. The first build is the thin slice in `docs/BUILD-PLAN.md`; agent rules are in `CLAUDE.md`.
 
-**Not yet built** — the following SPEC items are planned, not shipped; see `docs/BUILD-PLAN.md` for the order: STOP (§ Journey lifecycle 1), STATUS (§ Reliability 6), INCIDENT (§ Escalation ladders), the numbered Route choice from Google Maps (§ 3), the Daylight Window START refusal (§ 6), the company-editable Check-in Frequency table with risk tightening (§ 7), and CSV report output (§ Reports; the Excel workbook is the part that shipped).
+**Not yet built** — the following SPEC items are planned, not shipped; see `docs/BUILD-PLAN-CONSOLE.md` for the order: the hourly messaging health check (Reliability 8), STOP (§ Journey lifecycle 1), STATUS (§ Reliability 6), INCIDENT (§ Escalation ladders), the numbered Route choice from Google Maps (§ 3), the Daylight Window START refusal (§ 6), the company-editable Check-in Frequency table with risk tightening (§ 7), and CSV report output (§ Reports; the Excel workbook is the part that shipped).
 
 ## Scope
 

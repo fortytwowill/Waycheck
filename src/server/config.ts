@@ -89,8 +89,8 @@ const envSchema = z.object({
   MAIL_FROM: z.string().min(1).optional(),
   /**
    * Where an Undelivered Alert goes. `SPEC.md` Reliability 2 wants all Admins
-   * and the platform operator; until Better Auth gives an Admin an identity,
-   * this single address is the operator.
+   * and the platform operator; until Admins are wired as recipients, this
+   * single address is the only one that receives it.
    */
   OPERATOR_EMAIL: z
     .string()

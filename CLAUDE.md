@@ -22,23 +22,11 @@ Undelivered Alert to the operator. A startup guard refuses to run two processes
 that disagree about a Company's time-zone offset, so a Check-in cannot fall due
 at two different moments.
 
-The Live Board's data layer is built: `readLiveBoard` in
-`src/server/db/repo/live-board.ts`, with the staleness and health rules in
-`src/server/domain/live-board.ts`, tested, and with **no HTTP surface on
-purpose**. The board carries a Traveller's location and the number that reaches
-them, so nothing may serve it before Better Auth and the role model exist. Until
-then nothing shows a Monitor what is happening, and an Undelivered Alert is
-visible only in an email and a log line. Nothing manages the Fallback list
-either: rows are made by hand or by `bun run seed`. There is no Admin identity, so
-Degraded Mode cannot text the Admins. The hourly per-Company messaging health
-check, which needs real Twilio credentials, the Approver alerts, and the
-Monitor's power to close a flagged Journey are all still missing.
+The Console has landed: Better Auth magic-link sign-in, the role gate, the Live Board at `/console/live-board` with Monitor acknowledge and close, Reports, Settings (per-Company credentials, Fallback contacts, email, sources, watchdog) and Travellers enrolment. The Live Board's data is `readLiveBoard` in `src/server/db/repo/live-board.ts`, with the staleness and health rules in `src/server/domain/live-board.ts`.
 
-`SMS_PROVIDER` defaults to `fake` and sending for real takes an explicit
-`SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
-numbers only. Do not point Waycheck at a real Twilio number, or enrol a real
-Traveller, until the Console lands: Better Auth, the role gate and the Live
-Board page.
+Still missing before a real Traveller is safe: the hourly per-Company messaging health check (C4), the Daylight Window gate (S2), numbered Routes (S4) and Incidents (S5). The Approver's reply path (S3) is built but not verified end to end. The finish order is in `docs/BUILD-PLAN-CONSOLE.md`.
+
+`SMS_PROVIDER` defaults to `fake` and sending for real takes an explicit `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone numbers only. Do not point Waycheck at a real Twilio number, or enrol a real Traveller, until the finish plan in `docs/BUILD-PLAN-CONSOLE.md` is complete.
 
 ## Read order
 
@@ -122,14 +110,9 @@ Bug fix starts with a failing test that reproduces it. New behaviour starts with
 
 ## Out of scope for the slice
 
-Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Reports, the Console, Better Auth, bug-report footer, theme toggle, per-Company encrypted credentials. Do not start these. Each is a later child issue.
+The slice's out-of-scope list is history, and most of it is built now. What is still open is listed under Status above and in `docs/BUILD-PLAN-CONSOLE.md`; do not start an open item without its own issue there.
 
-Built since the slice closed, with their own sections above: the Watchdog and
-Degraded Mode, the Twilio gateway with both webhooks, Voice Confirmation for the
-Monitor and for the Traveller, Fallback lists, the time-zone guard, and the Live
-Board's data layer without a page or a route to reach it. Twilio credentials
-still come from the environment; moving them to encrypted per-Company storage is
-the Settings page child issue (`docs/adr/0001`).
+Built since the slice closed: the Watchdog and Degraded Mode, the Twilio gateway with both webhooks, Voice Confirmation for the Monitor and the Traveller, Fallback lists, the time-zone guard, and the Console (Better Auth, the role gate, the Live Board page, Reports, Settings, Travellers enrolment, the Bug Report footer). The Settings page stores Twilio credentials sealed per Company, but `createGateway` still sends from the environment's `TWILIO_*` values (`docs/BUILD-PLAN-CONSOLE.md`, C3).
 
 ## Skill routing
 
