@@ -23,6 +23,8 @@ import {
   canConsentTransition,
   canEnrolmentTransition,
   canCheckInTransition,
+  assertIncidentTransition,
+  canIncidentTransition,
   canJourneyTransition,
   canMessageTransition,
   consentStatusesInto,
@@ -61,6 +63,9 @@ const ALLOWED_CHECK_IN: readonly (readonly [CheckInState, CheckInState])[] = [
   ['flagged', 'acknowledged'],
   ['flagged', 'confirmed'],
   ['acknowledged', 'confirmed'],
+  // A paused Check-in: an open Incident records it skipped rather than flagged.
+  ['scheduled', 'skipped'],
+  ['prompted', 'skipped'],
 ];
 
 const JOURNEY_FROM: readonly (JourneyState | null)[] = [null, ...journeyState.enumValues];
@@ -269,5 +274,18 @@ describe('the from-states a conditional update matches', () => {
       const expected = consentStatus.enumValues.filter((from) => canConsentTransition(from, to));
       expect([...consentStatusesInto(to)].sort(), to).toEqual([...expected].sort());
     }
+  });
+});
+
+describe('incident edges', () => {
+  // protects: an Incident opens once and is resolved once; a resolved one never reopens
+  // fails_when: a resolved Incident can be reopened, or an open one moves back to open
+  // no_claim: does not cover the one-open-per-Journey index (incident.test.ts)
+  it('opens from nothing, resolves from open, and nothing leaves resolved', () => {
+    expect(canIncidentTransition(null, 'open')).toBe(true);
+    expect(canIncidentTransition('open', 'resolved')).toBe(true);
+    expect(canIncidentTransition('resolved', 'open')).toBe(false);
+    expect(canIncidentTransition('open', 'open')).toBe(false);
+    expect(() => assertIncidentTransition('resolved', 'resolved')).toThrow(InvalidTransitionError);
   });
 });

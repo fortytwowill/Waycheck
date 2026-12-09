@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   contactWelcomeText,
+  incidentResumed,
+  incidentTypeQuestion,
+  monitorAlertIncident,
   enrolmentInvitationText,
   travellerWelcomeEmail,
   travellerWelcomeText,
@@ -419,5 +422,35 @@ describe('the Route list and the texts around it', () => {
 
   it('tells the Traveller how to try again when no Routes could be had', () => {
     expect(journeyClosed('no_routes')).toContain('Text JOURNEY to try again shortly.');
+  });
+});
+
+describe('the Incident texts', () => {
+  // protects: the Monitor's alert and the Traveller's replies name the people and places a Monitor needs
+  // fails_when: the alert drops the Traveller's number, the Journey places, or the type question lists fewer kinds
+  // no_claim: does not cover who is sent these texts (incident.test.ts)
+  it('alerts the Monitor with the Traveller, the Journey and the number to call', () => {
+    const body = monitorAlertIncident({
+      travellerName: 'Taylor Traveller',
+      travellerPhone: '+14035550101',
+      startPoint: 'Calgary',
+      destination: 'Red Deer',
+    });
+    expect(body).toBe(
+      'Waycheck ALERT: Taylor Traveller reported an Incident on their Journey from Calgary to Red Deer. Please call +14035550101.',
+    );
+  });
+
+  it('asks for the kind of Incident by number, with all five kinds listed', () => {
+    const body = incidentTypeQuestion({ monitorName: 'Morgan Monitor' });
+    expect(body).toContain('Morgan Monitor has been told and will call you.');
+    expect(body).toContain('1 breakdown, 2 road closure, 3 accident, 4 weather change, 5 other.');
+  });
+
+  it('tells the Traveller the next Check-in when the Journey resumes, or to reply ARRIVED when none is left', () => {
+    const zone = 'America/Edmonton';
+    const next = new Date('2026-07-15T18:30:00.000Z');
+    expect(incidentResumed({ nextCheckInAt: next, zone })).toContain('Next Check-in at 12:30. Reply OK to it.');
+    expect(incidentResumed({ nextCheckInAt: undefined, zone })).toContain('Reply ARRIVED when you arrive.');
   });
 });

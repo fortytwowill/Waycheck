@@ -21,6 +21,7 @@ describe('classifyReply', () => {
     ['NO', 'NO'],
     ['N', 'NO'],
     ['ARRIVED', 'ARRIVED'],
+    ['INCIDENT', 'INCIDENT'],
   ])('classifies %s as %s', (input, expected) => {
     expect(classifyReply(input)).toBe(expected);
   });

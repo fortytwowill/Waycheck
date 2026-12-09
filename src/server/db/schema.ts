@@ -95,6 +95,7 @@ export const checkInState = pgEnum('check_in_state', [
   'confirmed',
   'flagged',
   'acknowledged',
+  'skipped',
 ]);
 
 export const messageDirection = pgEnum('message_direction', ['inbound', 'outbound']);
@@ -710,6 +711,65 @@ export const messagingHealth = pgTable(
   (t) => [check('messaging_health_failing_since', sql`(${t.ok}) = (${t.failingSince} is null)`)],
 );
 
+export const incidentState = pgEnum('incident_state', ['open', 'resolved']);
+
+/**
+ * A problem the Traveller reports on an underway Journey (`docs/adr/0015`). While
+ * one is open the timer jobs do nothing for that Journey. At most one is open per
+ * Journey, enforced by the partial unique index. The Monitor resolves it from the
+ * Console with a note; the Journey's own arrival resolves it with no note.
+ */
+export const incident = pgTable(
+  'incident',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => company.id, { onDelete: 'restrict' }),
+    journeyId: uuid('journey_id')
+      .notNull()
+      .references(() => journey.id, { onDelete: 'restrict' }),
+    /** Written only by src/server/domain/transitions.ts. */
+    state: incidentState('state').notNull().default('open'),
+    /** What the Traveller said happened, chosen from a numbered list. Null until they answer. */
+    type: text('type'),
+    reportedAt: timestamp('reported_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    /** How it was resolved: resumed, closed by a Monitor, or the Traveller arrived. */
+    resolution: text('resolution'),
+    resolvedByUserId: text('resolved_by_user_id').references(() => authUser.id, {
+      onDelete: 'restrict',
+    }),
+    note: text('note'),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [
+    uniqueIndex('incident_one_open_per_journey')
+      .on(t.journeyId)
+      .where(sql`${t.state} = 'open'`),
+    check(
+      'incident_type_values',
+      sql`${t.type} is null or ${t.type} in ('breakdown', 'road_closure', 'accident', 'weather_change', 'other')`,
+    ),
+    check(
+      'incident_resolution_values',
+      sql`${t.resolution} is null or ${t.resolution} in ('resumed', 'closed', 'arrived')`,
+    ),
+    check(
+      'incident_resolved_recorded',
+      sql`(${t.state} = 'resolved') = (${t.resolvedAt} is not null and ${t.resolution} is not null)`,
+    ),
+    check(
+      'incident_resolver_and_note',
+      sql`${t.resolution} is null or ${t.resolution} = 'arrived' or (${t.resolvedByUserId} is not null and char_length(${t.note}) between 1 and 500)`,
+    ),
+  ],
+);
+
+export type Incident = typeof incident.$inferSelect;
+export type IncidentState = (typeof incidentState.enumValues)[number];
+
 export type Company = typeof company.$inferSelect;
 export type NewCompany = typeof company.$inferInsert;
 export type Person = typeof person.$inferSelect;
@@ -933,6 +993,7 @@ export const allTables = [
   company,
   outage,
   messagingHealth,
+  incident,
   heartbeat,
   bugReport,
   tzBaseline,

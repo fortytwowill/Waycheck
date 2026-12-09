@@ -1,3 +1,5 @@
+import { findOpenIncident } from '../db/repo/incident';
+import { answerIncidentType, reportIncident, resolveIncidentOnArrival } from './incident-flow';
 import { departureGate } from './departure-gate';
 import {
   createScheduled,
@@ -200,6 +202,7 @@ async function markArrived(ctx: FlowContext, active: Journey): Promise<void> {
     ctx.now,
   );
 
+  await resolveIncidentOnArrival(ctx.exec, active.id, ctx.now);
   await reply(ctx, 'arrival_thanks', arrivalThanks({ destination }), arrived.id);
   await withdrawPendingApproval(ctx.exec, active.id, ctx.now);
   await queueText(
@@ -314,6 +317,14 @@ export async function routeJourneyText(
     });
     return;
   }
+
+  if (replyClass === 'INCIDENT') {
+    await reportIncident(ctx, active);
+    return;
+  }
+  // A Traveller answering the Incident's kind; any other text falls through.
+  const open = await findOpenIncident(ctx.exec, active.id);
+  if (open && (await answerIncidentType(ctx, active, open))) return;
 
   switch (replyClass) {
     case 'OK':

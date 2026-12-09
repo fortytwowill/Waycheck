@@ -23,6 +23,8 @@ import { clockTime } from '@/components/clock-time';
 import { CloseJourneyDialog } from './CloseJourneyDialog';
 import { ExtendArrivalDialog } from './ExtendArrivalDialog';
 import { JourneyActionsMenu } from './JourneyActionsMenu';
+import { ResolveIncidentDialog } from './ResolveIncidentDialog';
+import { INCIDENT_TYPE_LABEL, type IncidentType } from '@/server/domain/incident';
 import { JourneyTimelineDialog } from '@/components/journey-timeline-dialog';
 import { RiskEvaluationDialog } from './RiskEvaluationDialog';
 import { RiskScoreBadge, RiskScoreLegend } from './RiskScore';
@@ -85,6 +87,8 @@ interface BoardRowJson {
   readonly riskScore: number | null;
   readonly extensionCount: number;
   readonly approvalState: 'pending' | 'approved' | 'denied' | 'withdrawn' | null;
+  readonly incidentOpen: boolean;
+  readonly incidentType: string | null;
 }
 
 interface BoardJson {
@@ -121,7 +125,7 @@ export function LiveBoardView({
   const [signedOut, setSignedOut] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [action, setAction] = useState<{
-    readonly kind: 'timeline' | 'extend' | 'close';
+    readonly kind: 'timeline' | 'extend' | 'close' | 'incident';
     readonly row: BoardRowJson;
   } | null>(null);
   const [evaluating, setEvaluating] = useState<{
@@ -404,6 +408,8 @@ export function LiveBoardView({
                                 onAcknowledge={() => void acknowledge(row)}
                                 onExtend={() => setAction({ kind: 'extend', row })}
                                 onClose={() => setAction({ kind: 'close', row })}
+                                canResolveIncident={row.incidentOpen}
+                                onResolveIncident={() => setAction({ kind: 'incident', row })}
                               />
                             </Group>
                           </Group>
@@ -441,6 +447,14 @@ export function LiveBoardView({
                             {row.acknowledgedCount > 0 && (
                               <Badge size="xs" color="yellow" variant="light">
                                 Acknowledged
+                              </Badge>
+                            )}
+                            {row.incidentOpen && (
+                              <Badge size="xs" color="red" variant="filled">
+                                Incident:{' '}
+                                {row.incidentType
+                                  ? (INCIDENT_TYPE_LABEL[row.incidentType as IncidentType] ?? row.incidentType)
+                                  : 'type not given'}
                               </Badge>
                             )}
                           </Group>
@@ -503,6 +517,18 @@ export function LiveBoardView({
             journeyId={action.row.journeyId}
             travellerName={action.row.travellerName}
             travellerPhone={action.row.travellerPhone}
+            onClose={() => setAction(null)}
+            onDone={() => {
+              setAction(null);
+              void refreshRef.current('timed');
+            }}
+          />
+        )}
+        {action?.kind === 'incident' && (
+          <ResolveIncidentDialog
+            key={action.row.journeyId}
+            journeyId={action.row.journeyId}
+            travellerName={action.row.travellerName}
             onClose={() => setAction(null)}
             onDone={() => {
               setAction(null);

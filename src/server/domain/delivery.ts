@@ -82,6 +82,8 @@ export function mapCallStatus(raw: string): DeliveryStatus | undefined {
 export const CONFIRMED_PURPOSES: readonly string[] = [
   'monitor_alert_missed_checkin',
   'monitor_alert_not_arrived',
+  // A Traveller's Incident: the Monitor must call, so it climbs the same ladder.
+  'monitor_alert_incident',
   // A denied Arrival Extension is an alert like any other: the Monitor must call.
   'monitor_alert_extension_denied',
   // `SPEC.md` Reliability 2: "An unconfirmed Check-in prompt skips straight to

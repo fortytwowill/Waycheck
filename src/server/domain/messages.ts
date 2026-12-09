@@ -226,6 +226,46 @@ export function checkInNoneDue(): string {
   return 'No Check-in is due right now.';
 }
 
+export interface MonitorAlertIncidentInput {
+  readonly travellerName: string;
+  readonly travellerPhone: string;
+  readonly startPoint: string;
+  readonly destination: string;
+}
+
+/** The Monitor's alert that an Incident was reported. The ladder in `SPEC.md` Reliability 2 applies to it. */
+export function monitorAlertIncident(input: MonitorAlertIncidentInput): string {
+  return (
+    `Waycheck ALERT: ${input.travellerName} reported an Incident on their Journey from ` +
+    `${input.startPoint} to ${input.destination}. Please call ${input.travellerPhone}.`
+  );
+}
+
+/** Asked straight after the Incident is opened: the Traveller picks its kind by number. */
+export function incidentTypeQuestion(input: { readonly monitorName: string }): string {
+  return (
+    `Waycheck: Incident reported. Your Monitor ${input.monitorName} has been told and will call you. ` +
+    'What happened? Reply with a number: 1 breakdown, 2 road closure, 3 accident, 4 weather change, 5 other.'
+  );
+}
+
+export function incidentTypeAck(input: { readonly label: string; readonly monitorName: string }): string {
+  return `Waycheck: noted, ${input.label}. ${input.monitorName} will call you.`;
+}
+
+export function incidentAlreadyOpen(input: { readonly monitorName: string }): string {
+  return `Waycheck: your Incident is already reported. ${input.monitorName} will call you.`;
+}
+
+/** Sent when the Monitor resumes the Journey. Names the next Check-in still ahead, or the arrival reply if none is left. */
+export function incidentResumed(input: { readonly nextCheckInAt: Date | undefined; readonly zone: string }): string {
+  const next =
+    input.nextCheckInAt === undefined
+      ? 'Reply ARRIVED when you arrive.'
+      : `Next Check-in at ${formatWallTime(input.nextCheckInAt, input.zone)}. Reply OK to it.`;
+  return `Waycheck: your Incident is closed and your Journey continues. ${next}`;
+}
+
 export function arrivalPrompt(input: { readonly destination: string }): string {
   return `Waycheck: Have you arrived at ${input.destination}? Reply YES or NO.`;
 }

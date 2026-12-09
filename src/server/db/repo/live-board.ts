@@ -49,6 +49,10 @@ export interface BoardRow {
   readonly extensionCount: number;
   /** The newest Approval on the Journey, if an extension ever needed one. */
   readonly approvalState: ApprovalState | null;
+  /** An Incident is open on this Journey: the timers are paused (`docs/adr/0015`). */
+  readonly incidentOpen: boolean;
+  /** What the Traveller said the Incident is; null until they answer. */
+  readonly incidentType: string | null;
 }
 
 export interface BoardHealthData {
@@ -102,6 +106,8 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     risk_score: number | null;
     extension_count: number;
     approval_state: ApprovalState | null;
+    incident_open: boolean;
+    incident_type: string | null;
   }>(sql`
     select
       j.id                as journey_id,
@@ -129,7 +135,11 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
          where ml.journey_id = j.id
            and ml.direction = 'outbound'
            and ml.status in ('undelivered', 'failed')
-           and ml.purpose not in (${WATCHDOG_PURPOSES_SQL}))       as undelivered_alert_count
+           and ml.purpose not in (${WATCHDOG_PURPOSES_SQL}))       as undelivered_alert_count,
+      exists (select 1 from incident i where i.journey_id = j.id and i.state = 'open')
+                                                               as incident_open,
+      (select i.type from incident i where i.journey_id = j.id and i.state = 'open')
+                                                               as incident_type
     from journey j
     join person t on t.id = j.traveller_id
     join person m on m.id = j.monitor_id
@@ -155,6 +165,8 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     riskScore: row.risk_score,
     extensionCount: row.extension_count,
     approvalState: row.approval_state,
+    incidentOpen: row.incident_open,
+    incidentType: row.incident_type,
   }));
 }
 
