@@ -2,7 +2,7 @@
 
 Terms are defined in `GLOSSARY.md`. Decisions with lasting cost are in `docs/adr/`. The first build is the thin slice in `docs/BUILD-PLAN.md`; agent rules are in `CLAUDE.md`.
 
-**Not yet built** — the following SPEC items are planned, not shipped; see `docs/BUILD-PLAN-CONSOLE.md` for the order: the hourly messaging health check (Reliability 8), STOP (§ Journey lifecycle 1), STATUS (§ Reliability 6), INCIDENT (§ Escalation ladders), the numbered Route choice from Google Maps (§ 3), the Daylight Window START refusal (§ 6), the company-editable Check-in Frequency table with risk tightening (§ 7), and CSV report output (§ Reports; the Excel workbook is the part that shipped).
+**Not yet built** — the following SPEC items are planned, not shipped; see `docs/BUILD-PLAN-CONSOLE.md` for the order: STOP (§ Journey lifecycle 1), STATUS (§ Reliability 6), the company-editable Check-in Frequency table with risk tightening (§ 7), and CSV report output (§ Reports; the Excel workbook is the part that shipped).
 
 ## Scope
 
@@ -12,7 +12,7 @@ Open-source (MIT), multi-Company SaaS. Travellers use SMS and voice only. Admin,
 
 1. **Enrol.** Admin adds a Traveller by name and mobile number. First text asks for YES. STOP ends all texts and notifies the Monitor and Admin.
 2. **Declare** by SMS, in this order: starting point, destination, departure time, Route, hours slept, physical condition (1 to 3), mental condition (1 to 3), Declared Weather (1 to 7, a few words after 7), road conditions (1 to 6, a few words after 6), driving in the dark (yes, no, unsure), phone coverage (yes, no, unsure), hands-free device (yes, no). The weather, road and dark questions ask the Traveller to check the forecast, 511 or DriveBC, and sunrise and sunset first. Hands-free "no" blocks the Journey. One declared, approved or underway Journey per Traveller.
-3. **Route choice.** Google Maps returns numbered Routes with Estimated Duration (driving time plus Break Allowance, default 10 minutes per driving hour). Each shows Road Conditions. The Traveller replies with one number.
+3. **Route choice.** Google Maps returns up to three numbered driving Routes with Estimated Duration (driving time plus Break Allowance, default 10 minutes per driving hour). Each shows Road Conditions. The Traveller replies with one number. The expected arrival is the departure plus the chosen Route's Estimated Duration; the Traveller does not type an arrival time (`docs/adr/0014-the-route-sets-the-expected-arrival.md`).
 4. **Checks.** The Daylight Window comes from a sunrise and sunset API for the start and destination and is shown to the Traveller. Risk Score is computed. Approval is required if any of these hold: Risk Score above threshold, any part outside the Daylight Window, phone coverage not full.
 5. **Approval.** Approver gets an SMS and a web card, replies YES or NO. No answer within the timeout moves to the next Fallback, then auto-denies. The Traveller is told and may resubmit.
 6. **Start.** Traveller texts START. Refused if projected arrival falls outside the Daylight Window without Approval, or if the Company's messaging health check is failing. The confirmation lists the Check-in times and the Monitor's number. No START within the Company-set time after planned departure expires the Journey, with no Monitor alert.

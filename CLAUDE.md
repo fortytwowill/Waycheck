@@ -24,7 +24,7 @@ at two different moments.
 
 The Console has landed: Better Auth magic-link sign-in, the role gate, the Live Board at `/console/live-board` with Monitor acknowledge and close, Reports, Settings (per-Company credentials, Fallback contacts, email, sources, watchdog) and Travellers enrolment. The Live Board's data is `readLiveBoard` in `src/server/db/repo/live-board.ts`, with the staleness and health rules in `src/server/domain/live-board.ts`.
 
-Still missing before a real Traveller is safe: the hourly per-Company messaging health check (C4), the Daylight Window gate (S2), numbered Routes (S4) and Incidents (S5). The Approver's reply path (S3) is built but not verified end to end. The finish order is in `docs/BUILD-PLAN-CONSOLE.md`.
+Still missing before a real Traveller is safe: one tour against a real Twilio number, which needs its own account. The Twilio paths (the per-Company gateway, the messaging health check and the webhook signature checks) are tested up to the SDK call only. The finish order is in `docs/BUILD-PLAN-CONSOLE.md`.
 
 `SMS_PROVIDER` defaults to `fake` and sending for real takes an explicit `SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone numbers only. Do not point Waycheck at a real Twilio number, or enrol a real Traveller, until the finish plan in `docs/BUILD-PLAN-CONSOLE.md` is complete.
 
@@ -112,7 +112,7 @@ Bug fix starts with a failing test that reproduces it. New behaviour starts with
 
 The slice's out-of-scope list is history, and most of it is built now. What is still open is listed under Status above and in `docs/BUILD-PLAN-CONSOLE.md`; do not start an open item without its own issue there.
 
-Built since the slice closed: the Watchdog and Degraded Mode, the Twilio gateway with both webhooks, Voice Confirmation for the Monitor and the Traveller, Fallback lists, the time-zone guard, and the Console (Better Auth, the role gate, the Live Board page, Reports, Settings, Travellers enrolment, the Bug Report footer). The Settings page stores Twilio credentials sealed per Company, but `createGateway` still sends from the environment's `TWILIO_*` values (`docs/BUILD-PLAN-CONSOLE.md`, C3).
+Built since the slice closed: the Watchdog and Degraded Mode, the Twilio gateway with both webhooks, Voice Confirmation for the Monitor and the Traveller, Fallback lists, the time-zone guard, and the Console (Better Auth, the role gate, the Live Board page, Reports, Settings, Travellers enrolment, the Bug Report footer). The Settings page stores Twilio credentials sealed per Company, and the gateway sends with them.
 
 ## Skill routing
 
