@@ -915,7 +915,6 @@ export const companyCredential = pgTable('company_credential', {
   // may save outside-service keys before it saves Twilio.
   twilioAccountSid: text('twilio_account_sid'),
   twilioAuthTokenEncrypted: text('twilio_auth_token_encrypted'),
-  twilioFromNumber: text('twilio_from_number'),
   /** Sealed like the Twilio token. One key serves Routes, Geocoding and Weather. */
   googleMapsKeyEncrypted: text('google_maps_key_encrypted'),
   roadAlbertaKeyEncrypted: text('road_alberta_key_encrypted'),

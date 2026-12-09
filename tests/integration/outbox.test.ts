@@ -103,6 +103,7 @@ describe('sending a queued message', () => {
     expect(harness.gateway.sent[0]).toMatchObject({
       to: fixture.traveller.phone,
       from: fixture.company.smsNumber,
+      companyId: fixture.company.id,
       body: row.body,
     });
 

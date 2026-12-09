@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { recordDeliveryReceipt } from '@/server/db/repo/message-log';
+import { findCompanyIdByProviderSid, recordDeliveryReceipt } from '@/server/db/repo/message-log';
 import { mapCallStatus, mapProviderStatus, type DeliveryStatus } from '@/server/domain/delivery';
 import { verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
 import { webContext } from '@/server/web-context';
@@ -73,7 +73,16 @@ function readReceipt(params: Readonly<Record<string, string>>): Receipt | undefi
 export async function POST(request: Request): Promise<Response> {
   const context = webContext();
   const { log } = context;
-  const verified = await verifyTwilioWebhook(request, context, '/api/sms/status', 'delivery receipt');
+  const verified = await verifyTwilioWebhook(
+    request,
+    context,
+    '/api/sms/status',
+    'delivery receipt',
+    (params) => {
+      const sid = params.MessageSid ?? params.CallSid;
+      return sid ? findCompanyIdByProviderSid(context.db, sid) : Promise.resolve(undefined);
+    },
+  );
   if (verified instanceof Response) return verified;
   const { params } = verified;
 

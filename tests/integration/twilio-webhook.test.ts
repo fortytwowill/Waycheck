@@ -8,7 +8,9 @@ import { findApprovalById, insertPendingApproval } from '@/server/db/repo/approv
 import { insertArrivalExtension } from '@/server/db/repo/arrival-extension';
 import { insertOutbound } from '@/server/db/repo/message-log';
 import { findList } from '@/server/db/repo/person';
-import { authUser, fallback, journey, messageLog, person } from '@/server/db/schema';
+import { upsertCredential } from '@/server/db/repo/credential';
+import { sealCredential } from '@/server/crypto/credentials';
+import { authUser, company, fallback, journey, messageLog, person } from '@/server/db/schema';
 
 import { POST as inbound } from '../../app/api/sms/route';
 import { POST as receipt } from '../../app/api/sms/status/route';
@@ -67,29 +69,27 @@ function request(
   });
 }
 
+const CREDENTIALS_KEY = 'test-credentials-key-of-16-plus-chars';
+
 const saved = {
   databaseUrl: process.env.DATABASE_URL,
   provider: process.env.SMS_PROVIDER,
-  sid: process.env.TWILIO_ACCOUNT_SID,
-  token: process.env.TWILIO_AUTH_TOKEN,
   base: process.env.PUBLIC_BASE_URL,
+  credentialsKey: process.env.WAYCHECK_CREDENTIALS_KEY,
 };
 
-/** Puts the process on a Twilio deployment, the way a restart would. */
+/** Puts the process on a Twilio deployment, the way a restart would. Tokens live per Company, not in the environment. */
 function useTwilioDeployment(): void {
   process.env.DATABASE_URL = testDbUrl();
   process.env.SMS_PROVIDER = 'twilio';
-  process.env.TWILIO_ACCOUNT_SID = 'AC00000000000000000000000000000000';
-  process.env.TWILIO_AUTH_TOKEN = AUTH_TOKEN;
   process.env.PUBLIC_BASE_URL = BASE_URL;
+  process.env.WAYCHECK_CREDENTIALS_KEY = CREDENTIALS_KEY;
   resetConfigCache();
 }
 
 function useFakeDeployment(): void {
   process.env.DATABASE_URL = testDbUrl();
   process.env.SMS_PROVIDER = 'fake';
-  delete process.env.TWILIO_ACCOUNT_SID;
-  delete process.env.TWILIO_AUTH_TOKEN;
   delete process.env.PUBLIC_BASE_URL;
   resetConfigCache();
 }
@@ -98,30 +98,47 @@ let harness: Harness;
 let fixture: Fixture;
 
 beforeEach(async () => {
-  harness = createHarness(START);
+  useTwilioDeployment();
+  harness = createHarness(START, { WAYCHECK_CREDENTIALS_KEY: CREDENTIALS_KEY });
   await truncateAll(harness.db);
   fixture = await seedFixture(harness.db);
-  useTwilioDeployment();
+  await saveTwilioAccount(fixture.company.id, AUTH_TOKEN);
 });
+
+/** Saves a Company's own Twilio account, sealed the way Settings seals it. */
+async function saveTwilioAccount(companyId: string, token: string): Promise<void> {
+  await upsertCredential(
+    harness.db,
+    companyId,
+    {
+      twilioAccountSid: 'AC00000000000000000000000000000000',
+      twilioAuthTokenEncrypted: sealCredential(harness.config, token),
+      updatedBy: 'test',
+    },
+    START,
+  );
+}
 
 afterAll(() => {
   process.env.DATABASE_URL = saved.databaseUrl;
-  if (saved.provider === undefined) delete process.env.SMS_PROVIDER;
-  else process.env.SMS_PROVIDER = saved.provider;
-  if (saved.sid === undefined) delete process.env.TWILIO_ACCOUNT_SID;
-  else process.env.TWILIO_ACCOUNT_SID = saved.sid;
-  if (saved.token === undefined) delete process.env.TWILIO_AUTH_TOKEN;
-  else process.env.TWILIO_AUTH_TOKEN = saved.token;
-  if (saved.base === undefined) delete process.env.PUBLIC_BASE_URL;
-  else process.env.PUBLIC_BASE_URL = saved.base;
+  for (const [key, value] of [
+    ['SMS_PROVIDER', saved.provider],
+    ['PUBLIC_BASE_URL', saved.base],
+    ['WAYCHECK_CREDENTIALS_KEY', saved.credentialsKey],
+  ] as const) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   resetConfigCache();
 });
 
 describe('startup', () => {
   const base = { NODE_ENV: 'development', DATABASE_URL: 'postgres://x/y' } as const;
 
-  it('refuses SMS_PROVIDER=twilio with no credentials', () => {
-    expect(() => loadConfig({ ...base, SMS_PROVIDER: 'twilio' })).toThrow(ConfigError);
+  it('refuses SMS_PROVIDER=twilio with no WAYCHECK_CREDENTIALS_KEY, because saved tokens cannot be opened without it', () => {
+    expect(() =>
+      loadConfig({ ...base, SMS_PROVIDER: 'twilio', PUBLIC_BASE_URL: 'https://x.example.com' }),
+    ).toThrow(ConfigError);
   });
 
   it('refuses SMS_PROVIDER=twilio with no PUBLIC_BASE_URL, because the signature needs it', () => {
@@ -129,8 +146,7 @@ describe('startup', () => {
       loadConfig({
         ...base,
         SMS_PROVIDER: 'twilio',
-        TWILIO_ACCOUNT_SID: 'AC1',
-        TWILIO_AUTH_TOKEN: 'tok',
+        WAYCHECK_CREDENTIALS_KEY: CREDENTIALS_KEY,
       }),
     ).toThrow(ConfigError);
   });
@@ -203,7 +219,7 @@ describe('the inbound webhook', () => {
   });
 
   it('rejects a signed request that is missing a field Waycheck needs', async () => {
-    const partial = { MessageSid: 'SM2', From: '+14035550101' };
+    const partial = { MessageSid: 'SM2', From: '+14035550101', To: '+14035550100' };
 
     const response = await inbound(request(INBOUND_URL, partial, sign(INBOUND_URL, partial)));
 
@@ -273,6 +289,38 @@ describe('the inbound webhook', () => {
 
     expect(response.status).toBe(204);
     expect((await findApprovalById(harness.db, pending.id))?.state).toBe('approved');
+  });
+
+  // protects: a text is checked against the token of the Company its number belongs to, so Company A's token cannot sign a text to Company B
+  // fails_when: a text to Company B is accepted with Company A's token, or it declares a Journey
+  // no_claim: does not cover the signature check itself (the tests above do)
+  it("refuses a text signed with another Company's token", async () => {
+    const other = await harness.db
+      .insert(company)
+      .values({ name: 'Other Co', timeZone: 'America/Edmonton', smsNumber: '+14035550199' })
+      .returning();
+    await saveTwilioAccount(other[0]!.id, 'other-company-token-not-a-real-one');
+    const text = { MessageSid: 'SM00000000000000000000000000000003', From: '+14035550101', To: '+14035550199', Body: 'JOURNEY' };
+
+    const response = await inbound(request(INBOUND_URL, text, sign(INBOUND_URL, text)));
+
+    expect(response.status).toBe(403);
+    expect(await harness.db.select().from(journey)).toEqual([]);
+  });
+
+  // protects: a Company with no saved Twilio account cannot receive a text through this route at all
+  // fails_when: a text to such a Company is processed, or the route answers anything but 403
+  // no_claim: does not cover a Company whose saved token is corrupt (logged, same 403)
+  it('refuses a text to a Company with no Twilio token saved', async () => {
+    await harness.db
+      .insert(company)
+      .values({ name: 'Unsaved Co', timeZone: 'America/Edmonton', smsNumber: '+14035550198' });
+    const text = { MessageSid: 'SM00000000000000000000000000000004', From: '+14035550101', To: '+14035550198', Body: 'JOURNEY' };
+
+    const response = await inbound(request(INBOUND_URL, text, sign(INBOUND_URL, text)));
+
+    expect(response.status).toBe(403);
+    expect(await harness.db.select().from(journey)).toEqual([]);
   });
 });
 
@@ -395,9 +443,12 @@ describe('delivery receipts', () => {
     expect(await statusOf(id)).toBe('sent');
   });
 
-  it('accepts a receipt for a SID it has never seen without failing', async () => {
+  // protects: a receipt for a SID Waycheck never sent is refused, so a forged receipt cannot move a row it does not belong to
+  // fails_when: an unknown SID is accepted as a receipt
+  // no_claim: does not cover a receipt for a SID that belongs to a Company whose token is missing
+  it('refuses a receipt for a SID it has never seen', async () => {
     const response = await post({ MessageSid: 'SM-unknown', MessageStatus: 'delivered' });
 
-    expect(response.status).toBe(204);
+    expect(response.status).toBe(403);
   });
 });

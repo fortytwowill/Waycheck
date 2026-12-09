@@ -56,8 +56,6 @@ const envSchema = z.object({
    * deploying (invariant 5).
    */
   SMS_PROVIDER: z.enum(['fake', 'twilio'], { error: 'must be "fake" or "twilio"' }).optional(),
-  TWILIO_ACCOUNT_SID: z.string().min(1).optional(),
-  TWILIO_AUTH_TOKEN: z.string().min(1).optional(),
   TWILIO_STATUS_CALLBACK_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
   /**
    * The public origin Twilio was configured to call, for example
@@ -302,8 +300,6 @@ export interface Config {
   readonly jobOverdueGraceMin: number;
   readonly deadmanUrl: string | undefined;
   readonly smsProvider: 'fake' | 'twilio';
-  readonly twilioAccountSid: string | undefined;
-  readonly twilioAuthToken: string | undefined;
   readonly twilioStatusCallbackUrl: string | undefined;
   readonly publicBaseUrl: string | undefined;
   readonly deliveryWaitMin: number;
@@ -368,9 +364,9 @@ export function loadConfig(env: RawEnv): Config {
   // Invariant 5 and invariant 7. A process that asks to send real texts without
   // credentials must not start: starting it would print every alert to a log
   // while the Traveller believed a Monitor could be reached.
-  if (smsProvider === 'twilio' && (!value.TWILIO_ACCOUNT_SID || !value.TWILIO_AUTH_TOKEN)) {
+  if (smsProvider === 'twilio' && !value.WAYCHECK_CREDENTIALS_KEY) {
     throw new ConfigError(
-      'SMS_PROVIDER=twilio requires TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.',
+      'SMS_PROVIDER=twilio requires WAYCHECK_CREDENTIALS_KEY: each Company\'s Twilio token is stored sealed with it.',
     );
   }
 
@@ -400,8 +396,6 @@ export function loadConfig(env: RawEnv): Config {
     jobOverdueGraceMin: value.JOB_OVERDUE_GRACE_MIN ?? WATCHDOG_DEFAULTS.JOB_OVERDUE_GRACE_MIN,
     deadmanUrl: value.DEADMAN_URL,
     smsProvider,
-    twilioAccountSid: value.TWILIO_ACCOUNT_SID,
-    twilioAuthToken: value.TWILIO_AUTH_TOKEN,
     twilioStatusCallbackUrl: value.TWILIO_STATUS_CALLBACK_URL,
     publicBaseUrl: value.PUBLIC_BASE_URL,
     deliveryWaitMin: value.DELIVERY_WAIT_MIN ?? MAIL_DEFAULTS.DELIVERY_WAIT_MIN,

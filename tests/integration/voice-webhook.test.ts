@@ -5,6 +5,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetConfigCache } from '@/server/config';
 import { createScheduled, transitionCheckIn } from '@/server/db/repo/check-in';
 import { insertOutbound } from '@/server/db/repo/message-log';
+import { upsertCredential } from '@/server/db/repo/credential';
+import { sealCredential } from '@/server/crypto/credentials';
 import { transitionJourney } from '@/server/db/repo/journey';
 import { checkIn, journey, type CheckIn, type Journey } from '@/server/db/schema';
 import { voiceCheckInNoneDue, voiceCheckInThanks, voiceCheckInUnclear } from '@/server/domain/messages';
@@ -39,37 +41,46 @@ const NOW = new Date('2026-07-15T16:00:00.000Z');
 const AUTH_TOKEN = 'test-auth-token-not-a-real-one';
 const BASE_URL = 'https://waycheck.example.com';
 
+const CREDENTIALS_KEY = 'test-credentials-key-of-16-plus-chars';
+
 const saved = {
   databaseUrl: process.env.DATABASE_URL,
   provider: process.env.SMS_PROVIDER,
-  sid: process.env.TWILIO_ACCOUNT_SID,
-  token: process.env.TWILIO_AUTH_TOKEN,
   base: process.env.PUBLIC_BASE_URL,
+  credentialsKey: process.env.WAYCHECK_CREDENTIALS_KEY,
 };
 
 let harness: Harness;
 let fixture: Fixture;
 
 beforeEach(async () => {
-  harness = createHarness(NOW);
-  await truncateAll(harness.db);
-  fixture = await seedFixture(harness.db);
-
   process.env.DATABASE_URL = testDbUrl();
   process.env.SMS_PROVIDER = 'twilio';
-  process.env.TWILIO_ACCOUNT_SID = 'AC00000000000000000000000000000000';
-  process.env.TWILIO_AUTH_TOKEN = AUTH_TOKEN;
   process.env.PUBLIC_BASE_URL = BASE_URL;
+  process.env.WAYCHECK_CREDENTIALS_KEY = CREDENTIALS_KEY;
   resetConfigCache();
+
+  harness = createHarness(NOW, { WAYCHECK_CREDENTIALS_KEY: CREDENTIALS_KEY });
+  await truncateAll(harness.db);
+  fixture = await seedFixture(harness.db);
+  await upsertCredential(
+    harness.db,
+    fixture.company.id,
+    {
+      twilioAccountSid: 'AC00000000000000000000000000000000',
+      twilioAuthTokenEncrypted: sealCredential(harness.config, AUTH_TOKEN),
+      updatedBy: 'test',
+    },
+    NOW,
+  );
 });
 
 afterAll(() => {
   process.env.DATABASE_URL = saved.databaseUrl;
   for (const [key, value] of [
     ['SMS_PROVIDER', saved.provider],
-    ['TWILIO_ACCOUNT_SID', saved.sid],
-    ['TWILIO_AUTH_TOKEN', saved.token],
     ['PUBLIC_BASE_URL', saved.base],
+    ['WAYCHECK_CREDENTIALS_KEY', saved.credentialsKey],
   ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;

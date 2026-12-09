@@ -8,7 +8,6 @@ import { companyCredential, type CompanyCredential } from '../schema';
 export interface UpsertCredentialValues {
   readonly twilioAccountSid: string;
   readonly twilioAuthTokenEncrypted: string;
-  readonly twilioFromNumber: string;
   readonly updatedBy: string;
 }
 

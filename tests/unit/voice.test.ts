@@ -72,8 +72,7 @@ describe('voiceScriptUrl', () => {
     const config = loadConfig({
       ...BASE,
       SMS_PROVIDER: 'twilio',
-      TWILIO_ACCOUNT_SID: 'AC1',
-      TWILIO_AUTH_TOKEN: 'tok',
+      WAYCHECK_CREDENTIALS_KEY: 'test-credentials-key-of-16-plus-chars',
       PUBLIC_BASE_URL: 'https://waycheck.example.com',
     });
 

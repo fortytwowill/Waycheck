@@ -8,7 +8,7 @@ import {
   voiceCheckInUnclear,
 } from '@/server/domain/messages';
 import { spokenReplyTwiml } from '@/server/domain/voice';
-import { twimlResponse, verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
+import { companyOfMessageId, twimlResponse, verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
 import { webContext } from '@/server/web-context';
 
 /**
@@ -38,7 +38,13 @@ export async function POST(request: Request): Promise<Response> {
   const context = webContext();
   const { db, clock, log } = context;
 
-  const verified = await verifyTwilioWebhook(request, context, '/api/voice/checkin', 'voice keypress');
+  const verified = await verifyTwilioWebhook(
+    request,
+    context,
+    '/api/voice/checkin',
+    'voice keypress',
+    companyOfMessageId(db),
+  );
   if (verified instanceof Response) return verified;
 
   const messageId = z.uuid().safeParse(new URL(request.url).searchParams.get('messageId'));

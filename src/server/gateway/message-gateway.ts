@@ -1,13 +1,14 @@
 /**
  * The seam between Waycheck and an SMS provider. Safety invariant 5: no real SMS
- * leaves the process except through a gateway implementation, and the only
- * implementation in the slice is FakeGateway.
+ * leaves the process except through a gateway implementation. The implementations
+ * are FakeGateway (the default, prints) and TwilioGateway (real, opt-in).
  *
- * The Twilio gateway, signature verification and delivery callbacks are a later
- * child issue, so nothing here imports `twilio` (an eslint rule enforces that).
+ * Nothing here imports `twilio` (an eslint rule enforces that).
  */
 
 export interface SendSmsInput {
+  /** The Company the text is for. Its own Twilio account sends it. */
+  readonly companyId: string;
   /** The Company's SMS number, E.164. */
   readonly from: string;
   /** The recipient, E.164. */
@@ -21,6 +22,8 @@ export interface SendSmsResult {
 }
 
 export interface PlaceCallInput {
+  /** The Company the call is for. Its own Twilio account places it. */
+  readonly companyId: string;
   /** The Company's number, E.164. */
   readonly from: string;
   readonly to: string;
