@@ -1,4 +1,9 @@
-import { askApprover, decideApproval, withdrawPendingApproval } from '../../approval-flow';
+import {
+  askApprover,
+  decideApproval,
+  liveJourneyState,
+  withdrawPendingApproval,
+} from '../../approval-flow';
 import { findApprovalById } from '../../db/repo/approval';
 import { findById } from '../../db/repo/journey';
 import { findList } from '../../db/repo/person';
@@ -30,7 +35,7 @@ export async function runApprovalTimeout(deps: Deps, payload: unknown): Promise<
   await deps.db.transaction(async (tx) => {
     const ctx = { exec: tx, jobs, now, config: deps.config, log };
     const journey = await findById(tx, approval.journeyId);
-    if (journey?.state !== 'underway') {
+    if (journey?.state !== liveJourneyState(approval)) {
       await withdrawPendingApproval(tx, approval.journeyId, now);
       return;
     }

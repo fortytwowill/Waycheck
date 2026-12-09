@@ -11,6 +11,7 @@ import {
   type Journey,
 } from '@/server/db/schema';
 import { startRefusedDegraded } from '@/server/domain/messages';
+import type { RouteOffer } from '@/server/domain/route';
 import { handleInbound } from '@/server/inbound/handle-inbound';
 import { runMessagingCheck } from '@/server/jobs/handlers/messaging-check';
 
@@ -21,6 +22,7 @@ import {
   type Fixture,
   type Harness,
 } from './support/harness';
+import { checkSourcesInDaylight } from './support/declare';
 
 /**
  * card:
@@ -79,6 +81,23 @@ async function seedAdmins(): Promise<void> {
   }
 }
 
+/** The one Route a Traveller can choose in this file: 2 h 34 min of driving. */
+const ROUTE_OFFER: RouteOffer = {
+  places: {
+    start: { address: 'Calgary, AB, Canada', lat: 51.0447, lng: -114.0719 },
+    destination: { address: 'Red Deer, AB, Canada', lat: 52.2681, lng: -113.8112 },
+  },
+  routes: [
+    {
+      description: 'Highway 2',
+      durationSec: 9240,
+      distanceKm: 255,
+      estimatedDurationSec: 10800,
+      polyline: null,
+    },
+  ],
+};
+
 async function readyJourney(): Promise<Journey> {
   const [row] = await harness.db
     .insert(journey)
@@ -92,6 +111,8 @@ async function readyJourney(): Promise<Journey> {
       plannedDeparture: new Date(NOW.getTime() + 30 * MS_PER_MINUTE),
       expectedArrival: new Date(NOW.getTime() + 3 * 60 * MS_PER_MINUTE),
       handsFree: true,
+      routeOffer: ROUTE_OFFER,
+      routeChoice: 1,
     })
     .returning();
   if (!row) throw new Error('fixture: the Journey insert returned no row');
@@ -190,6 +211,7 @@ describe('START while the check fails', () => {
    */
   it('lets START go underway after a passing check', async () => {
     const ready = await readyJourney();
+    await checkSourcesInDaylight(harness, ready.id);
     await runMessagingCheck(harness.deps, {});
 
     await handleInbound(harness.deps, {
@@ -210,6 +232,7 @@ describe('START while the check fails', () => {
    */
   it('lets START go underway when no check has ever run', async () => {
     const ready = await readyJourney();
+    await checkSourcesInDaylight(harness, ready.id);
 
     await handleInbound(harness.deps, {
       to: fixture.company.smsNumber,

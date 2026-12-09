@@ -239,7 +239,7 @@ export const journey = pgTable(
   ),
   check(
     'journey_close_reason_values',
-    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed', 'no_routes')`,
+    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed', 'no_routes', 'approval_denied')`,
   ),
   check(
     'journey_monitor_close_recorded',
@@ -406,9 +406,14 @@ export const approval = pgTable(
     journeyId: uuid('journey_id')
       .notNull()
       .references(() => journey.id, { onDelete: 'restrict' }),
-    arrivalExtensionId: uuid('arrival_extension_id')
-      .notNull()
-      .references(() => arrivalExtension.id, { onDelete: 'restrict' }),
+    /** Null only on a departure Approval, which is asked about the planned times below. */
+    arrivalExtensionId: uuid('arrival_extension_id').references(() => arrivalExtension.id, {
+      onDelete: 'restrict',
+    }),
+    departureAt: timestamp('departure_at', { withTimezone: true }),
+    arrivalAt: timestamp('arrival_at', { withTimezone: true }),
+    /** The reasons from departure-approval.ts, comma-joined. Set only with the departure times. */
+    reasons: text('reasons'),
     /** Written only through transitionApproval. */
     state: approvalState('state').notNull().default('pending'),
     /** Who is being asked now; null only when the Approver list was empty. */
@@ -433,9 +438,18 @@ export const approval = pgTable(
       'approval_denied_has_cause',
       sql`(${t.state} = 'denied') = (${t.denialCause} is not null)`,
     ),
+    check(
+      'approval_subject',
+      sql`(${t.arrivalExtensionId} is null) = (${t.departureAt} is not null)
+        and (${t.departureAt} is null) = (${t.arrivalAt} is null)
+        and (${t.arrivalAt} is null) = (${t.reasons} is null)`,
+    ),
     index('approval_pending_journey_idx')
       .on(t.journeyId)
       .where(sql`${t.state} = 'pending'`),
+    uniqueIndex('approval_departure_uniq')
+      .on(t.journeyId)
+      .where(sql`${t.arrivalExtensionId} is null`),
   ],
 );
 
@@ -730,7 +744,8 @@ export type CloseReason =
   | 'arrived'
   | 'bad_input'
   | 'monitor_closed'
-  | 'no_routes';
+  | 'no_routes'
+  | 'approval_denied';
 
 export type JourneyState = (typeof journeyState.enumValues)[number];
 export type DeclarationStep = (typeof declarationStep.enumValues)[number];

@@ -1,3 +1,4 @@
+import { withdrawPendingApproval } from '../approval-flow';
 import { MAX_BAD_INPUT } from '../config';
 import {
   createDeclaring,
@@ -287,6 +288,7 @@ async function closeJourney(
     { closeReason, lastInboundAt: ctx.now },
     ctx.now,
   );
+  await withdrawPendingApproval(ctx.exec, active.id, ctx.now);
   await reply(ctx, purpose, body, active.id);
 }
 

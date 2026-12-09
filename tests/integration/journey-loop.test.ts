@@ -24,7 +24,7 @@ import {
   type Fixture,
   type Harness,
 } from './support/harness';
-import { offerRoutes } from './support/declare';
+import { checkSourcesInDaylight, offerRoutes } from './support/declare';
 
 /**
  * card:
@@ -121,7 +121,8 @@ async function declareReady(route = '1'): Promise<Journey> {
 
 /** A Journey underway, started at its declared departure time. */
 async function startJourney(route = '1'): Promise<Journey> {
-  await declareReady(route);
+  const ready = await declareReady(route);
+  await checkSourcesInDaylight(harness, ready.id);
   harness.clock.set(DEPARTURE);
   await text('START');
   return soleJourney();

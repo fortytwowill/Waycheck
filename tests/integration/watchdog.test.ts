@@ -30,6 +30,25 @@ import {
   type Fixture,
   type Harness,
 } from './support/harness';
+import type { RouteOffer } from '@/server/domain/route';
+import { checkSourcesInDaylight } from './support/declare';
+
+/** The one Route a Traveller can choose in this file: 2 h 34 min of driving. */
+const ROUTE_OFFER: RouteOffer = {
+  places: {
+    start: { address: 'Calgary, AB, Canada', lat: 51.0447, lng: -114.0719 },
+    destination: { address: 'Red Deer, AB, Canada', lat: 52.2681, lng: -113.8112 },
+  },
+  routes: [
+    {
+      description: 'Highway 2',
+      durationSec: 9240,
+      distanceKm: 255,
+      estimatedDurationSec: 10800,
+      polyline: null,
+    },
+  ],
+};
 
 /**
  * card:
@@ -119,6 +138,8 @@ async function readyJourney(): Promise<Journey> {
       plannedDeparture: new Date(NOW.getTime() + 30 * MS_PER_MINUTE),
       expectedArrival: new Date(NOW.getTime() + 3 * 60 * MS_PER_MINUTE),
       handsFree: true,
+      routeOffer: ROUTE_OFFER,
+      routeChoice: 1,
     })
     .returning();
   if (!row) throw new Error('fixture: the Journey insert returned no row');
@@ -472,6 +493,7 @@ describe('fail closed', () => {
     await beatSecondsAgo(5);
     await runWatchdogCycle(deps);
 
+    await checkSourcesInDaylight(harness, ready.id);
     await handleInbound(harness.deps, {
       to: fixture.company.smsNumber,
       from: fixture.traveller.phone,

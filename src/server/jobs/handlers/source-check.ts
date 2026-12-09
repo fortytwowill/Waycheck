@@ -1,3 +1,5 @@
+import { reasonsToApprove, requestDepartureApproval } from '../../approval-flow';
+import { enqueueAll } from '../../outbox';
 import { openCredential } from '../../crypto/credentials';
 import { findCredential } from '../../db/repo/credential';
 import { findById } from '../../db/repo/journey';
@@ -8,7 +10,7 @@ import { decodePolyline, RouteOfferSchema } from '../../domain/route';
 import type { SourceCheckResult } from '../../domain/source-check';
 import { checkSources } from '../../sources/check';
 import type { FetchLike } from '../../sources/http';
-import { QUEUE_PAYLOADS } from '../queues';
+import { QUEUE_PAYLOADS, type PendingJob } from '../queues';
 
 /**
  * Asks the outside sources about a declared Journey and stores the answers for
@@ -113,7 +115,7 @@ export async function runSourceCheck(
     },
   };
 
-  await saveSourceCheck(deps.db, journeyId, result, deps.clock.now());
+  await saveAndDecide(deps, journeyId, result);
 
   const outcomes = [
     result.places.start,
@@ -126,4 +128,34 @@ export async function runSourceCheck(
     ...result.roads.feeds,
   ];
   log.info('sources checked', { failed: outcomes.filter((outcome) => !outcome.ok).length });
+}
+
+/**
+ * Stores the check and, when the Journey as it stands needs Approval before START,
+ * opens it (SPEC.md Journey lifecycle 4). Reads the Journey again inside the
+ * transaction: it may have moved on while the sources answered.
+ */
+async function saveAndDecide(deps: Deps, journeyId: string, result: SourceCheckResult): Promise<void> {
+  const now = deps.clock.now();
+  const log = deps.log.child({ journeyId });
+  const jobs: PendingJob[] = [];
+  await deps.db.transaction(async (tx) => {
+    await saveSourceCheck(tx, journeyId, result, now);
+    const latest = await findById(tx, journeyId);
+    if (latest?.state !== 'ready') return;
+    const departure = latest.plannedDeparture;
+    const arrival = latest.expectedArrival;
+    if (!departure || !arrival) {
+      throw new Error(`sources.check: ready Journey ${journeyId} has no declared times`);
+    }
+    const reasons = reasonsToApprove(latest, result.daylight, { departure, arrival });
+    if (reasons.length > 0) {
+      await requestDepartureApproval({ exec: tx, jobs, now, config: deps.config, log }, latest, {
+        departure,
+        arrival,
+        reasons,
+      });
+    }
+  });
+  await enqueueAll(deps.enqueue, jobs);
 }

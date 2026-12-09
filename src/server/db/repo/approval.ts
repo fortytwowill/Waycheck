@@ -21,9 +21,14 @@ export class StaleApprovalError extends Error {
   }
 }
 
+/** What an Approval is about: an Arrival Extension, or the planned departure and arrival times. */
+export type ApprovalSubjectInput =
+  | { readonly arrivalExtensionId: string }
+  | { readonly departureAt: Date; readonly arrivalAt: Date; readonly reasons: string };
+
 export async function insertPendingApproval(
   exec: Executor,
-  input: { readonly companyId: string; readonly journeyId: string; readonly arrivalExtensionId: string },
+  input: { readonly companyId: string; readonly journeyId: string } & ApprovalSubjectInput,
   now: Date,
 ): Promise<Approval> {
   assertApprovalTransition(null, 'pending');
@@ -37,6 +42,18 @@ export async function insertPendingApproval(
 
 export async function findApprovalById(exec: Executor, id: string): Promise<Approval | undefined> {
   const [row] = await exec.select().from(approval).where(eq(approval.id, id));
+  return row;
+}
+
+/** The one departure Approval a Journey can ever have (the partial unique index). */
+export async function findDepartureApproval(
+  exec: Executor,
+  journeyId: string,
+): Promise<Approval | undefined> {
+  const [row] = await exec
+    .select()
+    .from(approval)
+    .where(and(eq(approval.journeyId, journeyId), sql`${approval.arrivalExtensionId} is null`));
   return row;
 }
 

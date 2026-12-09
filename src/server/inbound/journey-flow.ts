@@ -1,3 +1,4 @@
+import { departureGate } from './departure-gate';
 import {
   createScheduled,
   findAwaitingReply,
@@ -62,15 +63,10 @@ function declaredOrThrow(row: Journey): Declared {
 }
 
 /**
- * `START`: the moment someone begins watching. Sets `started_at`, creates the
- * Check-in schedule, arms every timer and confirms to the Traveller who their
- * Monitor is.
- *
- * A late `START` keeps the declared duration (docs/BACKEND.md "Check-in
- * schedule"), so the schedule is measured from now rather than from the
- * declared departure.
+ * The checks START must pass before the watch begins. Each refusal tells the
+ * Traveller why and leaves the Journey `ready`, so START works once it clears.
  */
-async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
+async function startGatesOpen(ctx: FlowContext, active: Journey): Promise<boolean> {
   // Fail closed (docs/adr/0006 and SPEC.md Reliability 8). While an outage is
   // open the timers are not firing, so a Journey that started would be watched
   // by nobody while the Traveller believed otherwise. The Journey stays `ready`,
@@ -82,7 +78,7 @@ async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
       journeyId: active.id,
       outageId: outage.id,
     });
-    return;
+    return false;
   }
 
   // Same rule for a Company whose messaging check is failing: its texts would not
@@ -94,8 +90,23 @@ async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
       journeyId: active.id,
       detail: health.detail,
     });
-    return;
+    return false;
   }
+
+  return departureGate(ctx, active, declaredOrThrow(active));
+}
+
+/**
+ * `START`: the moment someone begins watching. Sets `started_at`, creates the
+ * Check-in schedule, arms every timer and confirms to the Traveller who their
+ * Monitor is.
+ *
+ * A late `START` keeps the declared duration (docs/BACKEND.md "Check-in
+ * schedule"), so the schedule is measured from now rather than from the
+ * declared departure.
+ */
+async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
+  if (!(await startGatesOpen(ctx, active))) return;
 
   const declared = declaredOrThrow(active);
   const arrival = effectiveArrival(ctx.now, declared.plannedDeparture, declared.expectedArrival);

@@ -115,7 +115,7 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
                           as expected_arrival,
       j.risk_score        as risk_score,
       j.extension_count   as extension_count,
-      (select a.state from approval a where a.journey_id = j.id
+      (select a.state from approval a where a.journey_id = j.id and a.arrival_extension_id is not null
          order by a.created_at desc limit 1)                      as approval_state,
       (select max(c.replied_at) from check_in c
          where c.journey_id = j.id and c.state = 'confirmed')     as last_check_in_at,

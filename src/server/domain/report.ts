@@ -37,6 +37,7 @@ export const CLOSE_REASON_LABELS: Readonly<Record<CloseReason, string>> = {
   not_started: 'Not started in time',
   bad_input: 'Answers not understood',
   no_routes: 'No Route could be offered',
+  approval_denied: 'Not approved before departure',
 };
 
 export function closeReasonLabel(reason: string | null): string {
