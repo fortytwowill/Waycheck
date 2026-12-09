@@ -23,7 +23,7 @@ CREATE TYPE journey_state     AS ENUM ('declaring', 'ready', 'underway', 'arrive
 CREATE TYPE declaration_step  AS ENUM ('start_point', 'destination', 'departure', 'arrival', 'hours_slept', 'physical_condition', 'mental_condition', 'weather', 'road_conditions', 'night_travel', 'phone_coverage', 'hands_free');
 CREATE TYPE road_condition     AS ENUM ('dry', 'wet', 'snow', 'ice', 'closure', 'other');   -- reply numbers 1 to 6
 CREATE TYPE night_travel_answer AS ENUM ('yes', 'no', 'unsure');
-CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged', 'acknowledged');
+CREATE TYPE check_in_state    AS ENUM ('scheduled', 'prompted', 'confirmed', 'flagged', 'acknowledged', 'skipped');
 CREATE TYPE message_direction AS ENUM ('inbound', 'outbound');
 CREATE TYPE message_channel   AS ENUM ('sms', 'voice');
 CREATE TYPE message_status    AS ENUM ('pending', 'sending', 'sent', 'delivered', 'undelivered', 'failed', 'received');
@@ -45,7 +45,7 @@ CREATE TABLE company (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name          text NOT NULL,
   time_zone     text NOT NULL,                 -- IANA, e.g. 'America/Edmonton'
-  sms_number    text NOT NULL UNIQUE,          -- E.164 number that Travellers text
+  sms_number    text NOT NULL UNIQUE,          -- E.164 number that Travellers text and the Company sends from
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 
@@ -262,6 +262,7 @@ Added by the Watchdog child issue.
 | `started_at` | timestamptz NOT NULL | when the Watchdog first found the system unhealthy |
 | `ended_at` | timestamptz NULL | null while the outage is open |
 | `reasons` | text NOT NULL | the failing checks, comma-separated, from `src/server/domain/health.ts` |
+| `admins_emailed_at` | timestamptz NULL | when the Admins were emailed about this episode; null until then, so the email goes out once |
 | `created_at`, `updated_at` | timestamptz NOT NULL | |
 
 Indexes:
@@ -270,6 +271,45 @@ Indexes:
 
 An open row is what refuses a START (`SPEC.md` Reliability 8). A closed row is
 the outage period that Reliability 5 and the Reports need.
+
+### messaging_health
+
+The hourly messaging health check's latest verdict for one Company, written by the `messaging.check` job. The START gate and the Live Board read it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `company_id` | uuid PK | references `company(id)` ON DELETE CASCADE |
+| `ok` | boolean NOT NULL | the latest verdict |
+| `detail` | text NOT NULL | what the check found, shown on the Live Board |
+| `checked_at` | timestamptz NOT NULL | when the check ran |
+| `failing_since` | timestamptz NULL | when the current run of failures began; null while `ok` |
+| `updated_at` | timestamptz NOT NULL | |
+
+Check `messaging_health_failing_since`: `(ok) = (failing_since is null)`.
+
+### incident
+
+A problem the Traveller reports on an underway Journey (`docs/adr/0015`). While one is open, the timer jobs do nothing for that Journey. The Monitor resolves it from the Console with a note.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `company_id` | uuid NOT NULL | references `company(id)` ON DELETE RESTRICT |
+| `journey_id` | uuid NOT NULL | references `journey(id)` ON DELETE RESTRICT |
+| `state` | incident_state NOT NULL | `open` or `resolved`, default `open`; written only through `transitions.ts` |
+| `type` | text NULL | `breakdown`, `road_closure`, `accident`, `weather_change` or `other`; null until the Traveller answers |
+| `reported_at` | timestamptz NOT NULL | |
+| `resolved_at` | timestamptz NULL | set with `resolution` when resolved |
+| `resolution` | text NULL | `resumed`, `closed` or `arrived` |
+| `resolved_by_user_id` | text NULL | references `auth_user(id)` ON DELETE RESTRICT; the Monitor who resolved it |
+| `note` | text NULL | the Monitor's note, 1 to 500 characters |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+Indexes and checks:
+
+- `incident_one_open_per_journey`: unique on `journey_id` where `state = 'open'`. At most one open Incident per Journey.
+- `resolved` is set exactly when `resolved_at` and `resolution` are set.
+- A Monitor's resolution (`resumed` or `closed`) needs `resolved_by_user_id` and a note; `arrived` needs neither.
 
 ## Seed data
 
@@ -293,7 +333,8 @@ These are fictional numbers. Running the seed twice leaves exactly one Company, 
 ## Later (not in the slice)
 
 - Better Auth tables (`user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`). `company` gains a unique `organization_id` linking it to a Better Auth organization.
-- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), `incident`, an audit log and a retention job.
+- `company_credentials` (encrypted Twilio, Google, weather keys), `company_settings` (thresholds, timings, tables), an audit log and a retention job.
+- `company_credential` no longer has `twilio_from_number` (migration 0027): texts and calls go from `company.sms_number`.
 - Built with the Risk Score: sleep and condition answers live in `declared_condition` (`journey_id` PK, `minutes_slept`, `physical_condition`, `mental_condition`, `retain_until`; no deletion job yet, the column records the deadline). `journey` holds `declared_weather` and `declared_weather_note`, `declared_road` and `declared_road_note`, `night_travel`, `phone_coverage` and `risk_score` (0–16, null for a Journey declared before the score counted only the Traveller's answers). The `*_note` columns hold the Traveller's words after "other". `company_credential` also holds the sealed Google Maps and road-condition keys, the DriveBC switch and the Company's Resend key and From (`docs/adr/0010`). `platform_setting` is one row (`id = 1`) holding `watchdog_interval_sec` (15–300) and `watchdog_check_requested_at`, set when a Monitor presses refresh or the operator saves an interval and cleared by the Watchdog when it wakes (`docs/BACKEND.md`, Watchdog).
 - Declared Weather and road answers are not sensitive and stay on `journey`.
 - `weather_condition` is `('clear', 'rain', 'snow', 'fog_or_smoke', 'ice', 'wind', 'other')`, ordered to match the numbers a Traveller replies with in `BACKEND.md`. `journey` no longer has `fetched_weather` or `weather_verified`: the outside sources never score (`docs/adr/0011`).

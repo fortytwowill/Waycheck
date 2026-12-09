@@ -5,7 +5,7 @@ Journey management by SMS for people who travel by road. A Traveller declares a 
 ## Status
 
 The thin slice in `docs/BUILD-PLAN.md` is built: steps 1 to 9, plus the Watchdog
-and Degraded Mode. Gates green on the working tree of `feat/foundation-outbox`.
+and Degraded Mode. Gates green on the working tree of `feat/close-readiness-gaps`.
 
 **Still not safe for real travellers.** The Watchdog catches a dead worker, and
 the Twilio gateway and both webhooks exist, so a text *can* now reach a real
