@@ -72,6 +72,7 @@ describe('voiceScriptUrl', () => {
     const config = loadConfig({
       ...BASE,
       SMS_PROVIDER: 'twilio',
+      MAPS_PROVIDER: 'google',
       WAYCHECK_CREDENTIALS_KEY: 'test-credentials-key-of-16-plus-chars',
       PUBLIC_BASE_URL: 'https://waycheck.example.com',
     });

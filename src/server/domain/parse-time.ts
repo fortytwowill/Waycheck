@@ -135,6 +135,15 @@ export function formatWallTime(instant: Date, zone: string): string {
   return `${hour}:${field('minute')}`;
 }
 
+/** "2 h 5 min", "2 h", "45 min": whole minutes, a zero part left out. */
+export function formatDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return [hours > 0 ? `${String(hours)} h` : '', minutes > 0 || hours === 0 ? `${String(minutes)} min` : '']
+    .filter((part) => part !== '')
+    .join(' ');
+}
+
 export function parseTime(input: string, opts: ParseTimeOptions): Result<Date, TimeError> {
   const wall = readWallTime(input);
   if (!wall.ok) return wall;

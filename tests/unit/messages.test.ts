@@ -16,6 +16,9 @@ import {
   declarationBlocked,
   declarationHint,
   declarationQuestion,
+  routeQuestion,
+  routesPending,
+  routesTooLong,
   declarationSummary,
   idleHelp,
   journeyClosed,
@@ -134,9 +137,7 @@ describe('declaration copy', () => {
     expect(declarationQuestion('departure')).toBe(
       'What time are you leaving today? For example 14:30 or 3pm.',
     );
-    expect(declarationQuestion('arrival')).toBe(
-      'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
-    );
+    expect(declarationQuestion('route')).toBe('Reply with the number of the Route you will take.');
     expect(declarationQuestion('weather')).toBe(
       'How is the weather along your route, at its worst? Check the forecast if you can. Reply with a number: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other (reply 7 and a few words).',
     );
@@ -157,12 +158,12 @@ describe('declaration copy', () => {
     expect(hint.length).toBeLessThanOrEqual(320);
   });
 
-  it('hints at the same-day rule when an arrival lands before departure', () => {
-    expect(declarationHint('arrival', 'before_departure')).toContain('after you leave');
+  it('hints at the same-day rule when a time lands before departure', () => {
+    expect(declarationHint('departure', 'before_departure')).toContain('after you leave');
   });
 
   it('hints at the journey length limit', () => {
-    expect(declarationHint('arrival', 'too_long')).toContain('14 hours');
+    expect(declarationHint('departure', 'too_long')).toContain('14 hours');
   });
 
   it('summarises every declared value so the Traveller can check it', () => {
@@ -263,7 +264,7 @@ describe('Canadian English', () => {
       idleHelp(),
       declarationBlocked('no_hands_free'),
       declarationQuestion('hands_free'),
-      declarationHint('arrival', 'too_long'),
+      declarationHint('departure', 'too_long'),
       arrivalPrompt({ destination: 'Red Deer' }),
       arrivalThanks({ destination: 'Red Deer' }),
       checkInReprompt(),
@@ -383,5 +384,40 @@ describe('the platform notices emailed to Admins', () => {
 
     expect(email.subject).toBe('Waycheck monitoring is restored');
     expect(email.text).toContain('from 2026-07-15T16:00:00.000Z to 2026-07-15T16:05:00.000Z');
+  });
+});
+
+describe('the Route list and the texts around it', () => {
+  const routes = [
+    { description: 'Test Route A', durationSec: 9240, distanceKm: 255, estimatedDurationSec: 10800, polyline: null },
+    { description: 'Test Route B', durationSec: 10800, distanceKm: 300, estimatedDurationSec: 12600, polyline: null },
+  ];
+
+  it('lists each Route with its driving time, its time with breaks and its arrival', () => {
+    const body = routeQuestion({
+      destination: 'Red Deer',
+      departure: new Date('2026-07-15T20:30:00.000Z'),
+      routes,
+      zone: 'America/Edmonton',
+    });
+    expect(body).toBe(
+      'Waycheck: Routes to Red Deer. ' +
+        '1: Test Route A, 2 h 34 min driving, about 3 h with breaks, arriving 17:30. ' +
+        '2: Test Route B, 3 h driving, about 3 h 30 min with breaks, arriving 18:00. ' +
+        'Reply with one number.',
+    );
+  });
+
+  it('says the list is on its way while the Routes are still being looked up', () => {
+    expect(routesPending()).toBe('Waycheck: still looking up your Routes. The list is on its way.');
+  });
+
+  it('says a drive does not fit in one day, and that a longer trip is one Journey per day', () => {
+    expect(routesTooLong({ destination: 'Banff' })).toContain('does not fit in one day');
+    expect(routesTooLong({ destination: 'Banff' })).toContain('one Journey per day');
+  });
+
+  it('tells the Traveller how to try again when no Routes could be had', () => {
+    expect(journeyClosed('no_routes')).toContain('Text JOURNEY to try again shortly.');
   });
 });

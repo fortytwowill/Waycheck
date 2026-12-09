@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { DECLARATION_STEPS, answerStep, firstUnansweredStep } from '@/server/domain/declaration';
 import type { DeclaredSoFar } from '@/server/domain/declaration';
+import type { RouteOption } from '@/server/domain/route';
 
 /**
  * card:
  *   protects: the declaration question order, the validation of every answer,
- *     and the hands-free block that keeps a Journey from starting
+ *     the Route choice that sets the arrival (`docs/adr/0014`), and the hands-free
+ *     block that keeps a Journey from starting
  *   fails_when: a step accepts an out-of-range answer, the order drifts from
- *     docs/BACKEND.md, hands-free NO stops blocking, or a step mutates the
- *     values declared so far
+ *     docs/BACKEND.md, a Route number sets the wrong arrival, hands-free NO stops
+ *     blocking, or a step mutates the values declared so far
  *   no_claim: does not touch the database, the strike count or the idle timer;
  *     those live in the inbound handler in child 2
  */
@@ -18,8 +20,18 @@ const ZONE = 'America/Edmonton';
 // 10:00 MST. November is past the daylight-saving change, so the offset is -7.
 const NOW = new Date('2026-07-15T16:00:00.000Z');
 
-function ctx(declared: DeclaredSoFar = {}) {
-  return { now: NOW, zone: ZONE, declared };
+function ctx(declared: DeclaredSoFar = {}, routes?: readonly RouteOption[]) {
+  return { now: NOW, zone: ZONE, declared, routes };
+}
+
+function route(description: string, estimatedDurationSec: number): RouteOption {
+  return {
+    description,
+    durationSec: estimatedDurationSec,
+    distanceKm: 100,
+    estimatedDurationSec,
+    polyline: null,
+  };
 }
 
 describe('question order', () => {
@@ -28,7 +40,7 @@ describe('question order', () => {
       'start_point',
       'destination',
       'departure',
-      'arrival',
+      'route',
       'hours_slept',
       'physical_condition',
       'mental_condition',
@@ -83,7 +95,7 @@ describe('departure', () => {
     const outcome = answerStep('departure', '3pm', ctx({ startPoint: 'A', destination: 'B' }));
     if (outcome.kind !== 'accepted') throw new Error('expected accepted');
     expect(outcome.declared.departure?.toISOString()).toBe('2026-07-15T21:00:00.000Z');
-    expect(outcome.nextStep).toBe('arrival');
+    expect(outcome.nextStep).toBe('route');
   });
 
   it('refuses a bare hour', () => {
@@ -100,35 +112,37 @@ describe('departure', () => {
   });
 });
 
-describe('arrival', () => {
+describe('route', () => {
   const declared: DeclaredSoFar = {
     startPoint: 'Calgary',
     destination: 'Red Deer',
     departure: new Date('2026-07-15T20:30:00.000Z'),
   };
+  // Estimated Durations of 3 h and 3 h 30 min: arrivals of 17:30 and 18:00 from a 14:30 departure.
+  const routes = [route('Test Route A', 10800), route('Test Route B', 12600)];
 
-  it('accepts a later time and moves to the sleep question', () => {
-    const outcome = answerStep('arrival', '18:00', ctx(declared));
+  it('sets the arrival from the chosen Route and moves to the sleep question', () => {
+    const outcome = answerStep('route', '2', ctx(declared, routes));
     if (outcome.kind !== 'accepted') throw new Error('expected accepted');
+    expect(outcome.declared.routeChoice).toBe(2);
     expect(outcome.declared.arrival?.toISOString()).toBe('2026-07-16T00:00:00.000Z');
     expect(outcome.nextStep).toBe('hours_slept');
   });
 
-  it('refuses an arrival before the declared departure', () => {
-    expect(answerStep('arrival', '10:00', ctx(declared)).kind).toBe('invalid');
+  it('reads the first Route as number 1', () => {
+    const outcome = answerStep('route', '1', ctx(declared, routes));
+    if (outcome.kind !== 'accepted') throw new Error('expected accepted');
+    expect(outcome.declared.arrival?.toISOString()).toBe('2026-07-15T23:30:00.000Z');
   });
 
-  it('refuses a Journey longer than the maximum', () => {
-    const early: DeclaredSoFar = { ...declared, departure: new Date('2026-07-15T12:00:00.000Z') };
-    // 06:00 MST to 23:00 MST is 17 hours.
-    const outcome = answerStep('arrival', '23:00', { now: NOW, zone: ZONE, declared: early });
-    expect(outcome.kind).toBe('invalid');
+  it('refuses a number that names no offered Route', () => {
+    expect(answerStep('route', '3', ctx(declared, routes)).kind).toBe('invalid');
+    expect(answerStep('route', '0', ctx(declared, routes)).kind).toBe('invalid');
   });
 
-  it('refuses an arrival when no departure has been declared', () => {
-    expect(answerStep('arrival', '18:00', ctx({ startPoint: 'A', destination: 'B' })).kind).toBe(
-      'invalid',
-    );
+  it('refuses every answer when no Route was offered', () => {
+    expect(answerStep('route', '1', ctx(declared)).kind).toBe('invalid');
+    expect(answerStep('route', '1', ctx(declared, [])).kind).toBe('invalid');
   });
 });
 
@@ -254,6 +268,7 @@ describe('the Risk Score questions', () => {
       startPoint: 'Calgary',
       destination: 'Red Deer',
       departure: NOW,
+      routeChoice: 1,
       arrival: NOW,
       minutesSlept: 420,
       physicalCondition: 1,
@@ -265,6 +280,7 @@ describe('the Risk Score questions', () => {
       handsFree: true,
     };
     expect(firstUnansweredStep(answered)).toBeNull();
+    expect(firstUnansweredStep({ ...answered, routeChoice: undefined })).toBe('route');
     expect(firstUnansweredStep({ ...answered, declaredRoad: undefined })).toBe('road_conditions');
     expect(firstUnansweredStep({ ...answered, nightTravel: undefined, handsFree: undefined })).toBe(
       'night_travel',

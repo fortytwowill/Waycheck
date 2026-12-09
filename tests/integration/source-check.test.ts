@@ -5,6 +5,7 @@ import { upsertCredentialFields } from '@/server/db/repo/credential';
 import { findSourceCheck } from '@/server/db/repo/source-check';
 import { journey, type Journey } from '@/server/db/schema';
 import { SourceCheckResultSchema } from '@/server/domain/source-check';
+import type { RouteOffer } from '@/server/domain/route';
 import { runSourceCheck } from '@/server/jobs/handlers/source-check';
 
 import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } from './support/harness';
@@ -12,13 +13,13 @@ import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } f
 /**
  * card:
  *   protects: the `sources.check` job (`docs/adr/0011`). A declared Journey is
- *     checked against geocoding, current weather, daylight, the driving route
- *     and the Company's road feeds, and what they said is stored for audit
- *     without any key or URL in it
+ *     checked against current weather, daylight, the Route the Traveller chose
+ *     from the numbered list (`docs/adr/0014`) and the Company's road feeds, and
+ *     what they said is stored for audit without any key or URL in it
  *   fails_when: a source's answer is lost or stored under the wrong place, a
- *     road event off the Route is kept, a saved key appears in the stored
- *     result, a Company with no key makes an outside call, or a Journey that
- *     does not exist is checked
+ *     road event off the Route is kept, the Route checked is not the one chosen,
+ *     a saved key appears in the stored result, a Company with no key makes a
+ *     Google call, or a Journey that does not exist or has no chosen Route is checked
  *   no_claim: every outside service is a stub shaped from its public
  *     documentation; says nothing about whether the real services answer so
  */
@@ -26,6 +27,29 @@ import { createHarness, seedFixture, truncateAll, type Fixture, type Harness } f
 const START = new Date('2026-07-15T19:00:00.000Z');
 const GOOGLE_KEY = 'test-google-key';
 const ALBERTA_KEY = 'test-alberta-key';
+
+const OFFER: RouteOffer = {
+  places: {
+    start: { address: 'Calgary, AB, Canada', lat: 51.0447, lng: -114.0719 },
+    destination: { address: 'Banff, AB, Canada', lat: 51.1784, lng: -115.5708 },
+  },
+  routes: [
+    {
+      description: 'Highway 1',
+      durationSec: 5100,
+      distanceKm: 127,
+      estimatedDurationSec: 12600,
+      polyline: null,
+    },
+    {
+      description: 'Highway 93',
+      durationSec: 7200,
+      distanceKm: 180,
+      estimatedDurationSec: 14400,
+      polyline: null,
+    },
+  ],
+};
 
 let harness: Harness;
 let fixture: Fixture;
@@ -38,7 +62,7 @@ beforeEach(async () => {
   calls = [];
 });
 
-async function readyJourney(): Promise<Journey> {
+async function readyJourney(routeChoice: number | null = 1): Promise<Journey> {
   const [row] = await harness.db
     .insert(journey)
     .values({
@@ -51,6 +75,8 @@ async function readyJourney(): Promise<Journey> {
       plannedDeparture: new Date('2026-07-15T20:30:00.000Z'),
       expectedArrival: new Date('2026-07-16T00:00:00.000Z'),
       handsFree: true,
+      routeOffer: OFFER,
+      routeChoice,
     })
     .returning();
   if (!row) throw new Error('fixture: the Journey insert returned no row');
@@ -70,11 +96,6 @@ async function saveKeys(): Promise<void> {
   );
 }
 
-const PLACES: Record<string, { address: string; lat: number; lng: number }> = {
-  Calgary: { address: 'Calgary, AB, Canada', lat: 51.0447, lng: -114.0719 },
-  Banff: { address: 'Banff, AB, Canada', lat: 51.1784, lng: -115.5708 },
-};
-
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200 });
 }
@@ -85,20 +106,6 @@ const stub: typeof fetch = (input) => {
   calls.push(url.host);
 
   switch (url.host) {
-    case 'maps.googleapis.com': {
-      const place = PLACES[url.searchParams.get('address') ?? ''];
-      return Promise.resolve(
-        json({
-          status: 'OK',
-          results: [
-            {
-              formatted_address: place?.address,
-              geometry: { location: { lat: place?.lat, lng: place?.lng } },
-            },
-          ],
-        }),
-      );
-    }
     case 'weather.googleapis.com':
       return Promise.resolve(
         json({
@@ -106,8 +113,6 @@ const stub: typeof fetch = (input) => {
           temperature: { degrees: -3.4, unit: 'CELSIUS' },
         }),
       );
-    case 'routes.googleapis.com':
-      return Promise.resolve(json({ routes: [{ duration: '5100s', distanceMeters: 127000 }] }));
     case 'api.sunrise-sunset.org':
       return Promise.resolve(
         json({
@@ -153,21 +158,39 @@ describe('a declared Journey is checked against the outside sources', () => {
     expect(raw).not.toContain('key=');
   });
 
-  it('checks a Company with no saved key without calling anyone', async () => {
+  it('checks the Route the Traveller chose from the list, not the first one', async () => {
+    await saveKeys();
+    const declared = await readyJourney(2);
+
+    await runSourceCheck(harness.deps, { journeyId: declared.id }, stub);
+
+    const result = SourceCheckResultSchema.parse((await findSourceCheck(harness.db, declared.id))?.result);
+    expect(result.route).toEqual({ ok: true, detail: '', durationSec: 7200, distanceKm: 180 });
+  });
+
+  it('asks no Google service for a Company with no saved key, and says weather was skipped', async () => {
     const declared = await readyJourney();
 
     await runSourceCheck(harness.deps, { journeyId: declared.id }, stub);
 
     const result = SourceCheckResultSchema.parse((await findSourceCheck(harness.db, declared.id))?.result);
-    expect(result.places.start.detail).toBe('No Google Maps key is saved.');
-    expect(result.places.destination.detail).toBe('No Google Maps key is saved.');
+    expect(result.weather.start.detail).toBe('Skipped: the place was not found.');
     expect(result.roads.feeds).toEqual([]);
-    expect(calls).toEqual([]);
+    expect(calls).not.toContain('weather.googleapis.com');
+    expect(calls).toEqual(['api.sunrise-sunset.org', 'api.sunrise-sunset.org']);
   });
 
   it('refuses to check a Journey that does not exist', async () => {
     await expect(
       runSourceCheck(harness.deps, { journeyId: '00000000-0000-4000-8000-000000000000' }, stub),
     ).rejects.toThrow('does not exist');
+  });
+
+  it('refuses to check a Journey with no chosen Route', async () => {
+    const declared = await readyJourney(null);
+
+    await expect(runSourceCheck(harness.deps, { journeyId: declared.id }, stub)).rejects.toThrow(
+      'has no chosen Route',
+    );
   });
 });

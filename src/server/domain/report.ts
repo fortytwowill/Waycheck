@@ -36,6 +36,7 @@ export const CLOSE_REASON_LABELS: Readonly<Record<CloseReason, string>> = {
   idle_timeout: 'Declaration not finished',
   not_started: 'Not started in time',
   bad_input: 'Answers not understood',
+  no_routes: 'No Route could be offered',
 };
 
 export function closeReasonLabel(reason: string | null): string {

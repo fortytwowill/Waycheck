@@ -116,7 +116,15 @@ async function checkIns(): Promise<readonly CheckIn[]> {
 describe('a whole Journey, through pg-boss and the real handlers', () => {
   it('runs from JOURNEY to ARRIVED, telling the Monitor once about the one missed Check-in', async () => {
     // 1. The declaration: twelve questions, twelve answers, one summary.
-    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', '17:30', '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
+    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30']) {
+      harness.clock.advanceSeconds(30);
+      await text(body);
+      await deliver();
+    }
+    // The worker's routes.offer job looks up the Routes and asks the question; the Traveller takes Route 1, arriving 17:30.
+    expect(await step('routes.offer')).toBe(1);
+    await deliver();
+    for (const body of ['1', '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
       harness.clock.advanceSeconds(30);
       await text(body);
       await deliver();

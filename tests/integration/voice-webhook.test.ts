@@ -46,6 +46,7 @@ const CREDENTIALS_KEY = 'test-credentials-key-of-16-plus-chars';
 const saved = {
   databaseUrl: process.env.DATABASE_URL,
   provider: process.env.SMS_PROVIDER,
+  maps: process.env.MAPS_PROVIDER,
   base: process.env.PUBLIC_BASE_URL,
   credentialsKey: process.env.WAYCHECK_CREDENTIALS_KEY,
 };
@@ -56,6 +57,7 @@ let fixture: Fixture;
 beforeEach(async () => {
   process.env.DATABASE_URL = testDbUrl();
   process.env.SMS_PROVIDER = 'twilio';
+  process.env.MAPS_PROVIDER = 'google';
   process.env.PUBLIC_BASE_URL = BASE_URL;
   process.env.WAYCHECK_CREDENTIALS_KEY = CREDENTIALS_KEY;
   resetConfigCache();
@@ -79,6 +81,7 @@ afterAll(() => {
   process.env.DATABASE_URL = saved.databaseUrl;
   for (const [key, value] of [
     ['SMS_PROVIDER', saved.provider],
+    ['MAPS_PROVIDER', saved.maps],
     ['PUBLIC_BASE_URL', saved.base],
     ['WAYCHECK_CREDENTIALS_KEY', saved.credentialsKey],
   ] as const) {

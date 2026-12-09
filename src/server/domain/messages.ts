@@ -2,7 +2,8 @@ import { APPROVAL_REASON_SMS_MAX_CHARS, ENROLMENT_LINK_TTL_DAYS, MAX_JOURNEY_HOU
 import type { CloseReason, DenialCause, FallbackLadder, PersonRole } from '../db/schema';
 import type { DeclarationStep } from './declaration';
 import { ROLE_NAME, withArticle } from './enrolment';
-import { formatWallTime, type TimeErrorCode } from './parse-time';
+import { formatDuration, formatWallTime, type TimeErrorCode } from './parse-time';
+import type { RouteOption } from './route';
 
 /**
  * Every string Waycheck sends. CLAUDE.md forbids copy inlined in a handler:
@@ -24,14 +25,14 @@ export type HintReason =
   | 'not_one_to_seven'
   | 'not_one_to_six'
   | 'other_needs_words'
-  | 'not_yes_no_unsure';
+  | 'not_yes_no_unsure'
+  | 'not_a_route';
 
 const QUESTIONS: Readonly<Record<DeclarationStep, string>> = {
   start_point: 'Where are you starting from?',
   destination: 'Where are you going?',
   departure: 'What time are you leaving today? For example 14:30 or 3pm.',
-  arrival:
-    'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
+  route: 'Reply with the number of the Route you will take.',
   hours_slept: 'How many hours did you sleep last night? Reply with a number, for example 7.',
   physical_condition:
     'How do you feel physically? Reply with a number. 1 well rested, 2 tired, 3 unwell.',
@@ -123,6 +124,36 @@ export function declarationBlocked(reason: BlockReason): string {
   return reasons[reason];
 }
 
+export interface RouteQuestionInput {
+  readonly destination: string;
+  readonly departure: Date;
+  readonly routes: readonly RouteOption[];
+  readonly zone: string;
+}
+
+/** The numbered Routes, each with its driving time, its time with breaks and its arrival. */
+export function routeQuestion(input: RouteQuestionInput): string {
+  const lines = input.routes.map((route, index) => {
+    const driving = formatDuration(Math.round(route.durationSec / 60));
+    const estimated = formatDuration(Math.round(route.estimatedDurationSec / 60));
+    const arrival = new Date(input.departure.getTime() + route.estimatedDurationSec * 1000);
+    return `${String(index + 1)}: ${route.description}, ${driving} driving, about ${estimated} with breaks, arriving ${formatWallTime(arrival, input.zone)}.`;
+  });
+  return `Waycheck: Routes to ${input.destination}. ${lines.join(' ')} Reply with one number.`;
+}
+
+export function routesPending(): string {
+  return 'Waycheck: still looking up your Routes. The list is on its way.';
+}
+
+/** A drive that cannot be declared because no Route fits in one day. */
+export function routesTooLong(input: { readonly destination: string }): string {
+  return (
+    `Waycheck: the drive to ${input.destination} does not fit in one day, so this Journey cannot be declared. ` +
+    'A longer trip is one Journey per day.'
+  );
+}
+
 export function idleHelp(): string {
   return 'Text JOURNEY to declare a Journey.';
 }
@@ -153,6 +184,9 @@ export function journeyClosed(reason: ClosedReason): string {
       'Waycheck: your Journey is closed. Nobody is watching for you now. ' +
       'Text JOURNEY when you next set off.',
     no_hands_free: declarationBlocked('no_hands_free'),
+    no_routes:
+      'Waycheck: I could not get Routes from Google Maps, so this Journey cannot be declared. ' +
+      'Text JOURNEY to try again shortly.',
   };
   return bodies[reason];
 }

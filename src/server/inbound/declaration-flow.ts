@@ -21,9 +21,11 @@ import {
   declarationSummary,
   idleHelp,
   journeyClosed,
+  routesPending,
 } from '../domain/messages';
 import { classifyReply } from '../domain/reply';
 import { riskScore } from '../domain/risk-score';
+import { RouteOfferSchema } from '../domain/route';
 import { reply, type FlowContext } from './flow-context';
 import { addMinutes } from '../clock';
 import { routeJourneyText } from './journey-flow';
@@ -45,6 +47,15 @@ function armIdleTimer(ctx: FlowContext, journeyId: string): void {
   });
 }
 
+/** The Routes are looked up asynchronously; the job asks the question when they are in. */
+function queueRoutesOffer(ctx: FlowContext, journeyId: string): void {
+  ctx.jobs.push({
+    queue: 'routes.offer',
+    payload: { journeyId },
+    options: { singletonKey: `routes.offer:${journeyId}` },
+  });
+}
+
 /** The answers already on the row, in the shape the domain function expects. */
 function declaredSoFar(row: Journey, condition: DeclaredCondition | undefined): DeclaredSoFar {
   return {
@@ -52,6 +63,7 @@ function declaredSoFar(row: Journey, condition: DeclaredCondition | undefined): 
     destination: row.destination ?? undefined,
     departure: row.plannedDeparture ?? undefined,
     arrival: row.expectedArrival ?? undefined,
+    routeChoice: row.routeChoice ?? undefined,
     minutesSlept: condition?.minutesSlept ?? undefined,
     physicalCondition: condition?.physicalCondition ?? undefined,
     mentalCondition: condition?.mentalCondition ?? undefined,
@@ -71,6 +83,7 @@ function patchFrom(declared: DeclaredSoFar): JourneyPatch {
     destination: declared.destination,
     plannedDeparture: declared.departure,
     expectedArrival: declared.arrival,
+    routeChoice: declared.routeChoice,
     declaredWeather: declared.declaredWeather,
     declaredWeatherNote: declared.declaredWeatherNote,
     declaredRoad: declared.declaredRoad,
@@ -222,7 +235,11 @@ async function acceptAnswer(
     { ...patch, declarationStep: next },
     ctx.now,
   );
-  await reply(ctx, 'declaration_question', declarationQuestion(next), updated.id);
+  if (next === 'route') {
+    queueRoutesOffer(ctx, updated.id);
+  } else {
+    await reply(ctx, 'declaration_question', declarationQuestion(next), updated.id);
+  }
   armIdleTimer(ctx, updated.id);
 }
 
@@ -273,6 +290,23 @@ async function closeJourney(
   await reply(ctx, purpose, body, active.id);
 }
 
+/**
+ * A text while the Routes are still on their way: the Traveller is told so and
+ * nothing is counted against them. The idle clock restarts with the text.
+ */
+async function waitForRoutes(ctx: FlowContext, active: Journey): Promise<void> {
+  const updated = await transitionJourney(
+    ctx.exec,
+    active,
+    'declaring',
+    { lastInboundAt: ctx.now },
+    ctx.now,
+  );
+  queueRoutesOffer(ctx, updated.id);
+  await reply(ctx, 'declaration_hint', routesPending(), updated.id);
+  armIdleTimer(ctx, updated.id);
+}
+
 async function answerDeclaration(ctx: FlowContext, active: Journey): Promise<void> {
   const step = active.declarationStep;
   if (!step) {
@@ -280,10 +314,16 @@ async function answerDeclaration(ctx: FlowContext, active: Journey): Promise<voi
     throw new Error(`Journey ${active.id} is declaring with no step`);
   }
 
+  if (step === 'route' && !active.routeOffer) {
+    await waitForRoutes(ctx, active);
+    return;
+  }
+
   const outcome = answerStep(step, ctx.body, {
     now: ctx.now,
     zone: ctx.company.timeZone,
     declared: declaredSoFar(active, await findDeclaredCondition(ctx.exec, active.id)),
+    routes: active.routeOffer ? RouteOfferSchema.parse(active.routeOffer).routes : [],
   });
 
   switch (outcome.kind) {

@@ -56,6 +56,12 @@ const envSchema = z.object({
    * deploying (invariant 5).
    */
   SMS_PROVIDER: z.enum(['fake', 'twilio'], { error: 'must be "fake" or "twilio"' }).optional(),
+  /**
+   * Which maps service answers Routes. `fake` gives one fixed made-up Route for tests
+   * and local runs; a real Traveller needs `google`, and SMS_PROVIDER=twilio refuses
+   * to start without it (docs/adr/0014).
+   */
+  MAPS_PROVIDER: z.enum(['fake', 'google'], { error: 'must be "fake" or "google"' }).optional(),
   TWILIO_STATUS_CALLBACK_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
   /**
    * The public origin Twilio was configured to call, for example
@@ -114,6 +120,11 @@ export const MAX_BAD_INPUT = 3;
 export const MAX_SEND_ATTEMPTS = 5;
 export const MAX_JOURNEY_HOURS = 14;
 export const DEPARTURE_PAST_TOLERANCE_MIN = 15;
+
+/** Break time added to a drive: 10 minutes for every driving hour, in proportion (docs/adr/0014). */
+export const BREAK_ALLOWANCE_MIN_PER_DRIVING_HOUR = 10;
+/** Most Routes the Traveller is offered to choose from. */
+export const MAX_ROUTE_OPTIONS = 3;
 
 /** How long an enrolment link works. A resend issues a fresh link. */
 export const ENROLMENT_LINK_TTL_DAYS = 7;
@@ -303,6 +314,7 @@ export interface Config {
   readonly jobOverdueGraceMin: number;
   readonly deadmanUrl: string | undefined;
   readonly smsProvider: 'fake' | 'twilio';
+  readonly mapsProvider: 'fake' | 'google';
   readonly twilioStatusCallbackUrl: string | undefined;
   readonly publicBaseUrl: string | undefined;
   readonly deliveryWaitMin: number;
@@ -382,6 +394,15 @@ export function loadConfig(env: RawEnv): Config {
     );
   }
 
+  const mapsProvider = value.MAPS_PROVIDER ?? 'fake';
+  // Routes set the arrival a Journey is held to. A made-up Route for a real
+  // Traveller would promise an arrival nobody computed.
+  if (smsProvider === 'twilio' && mapsProvider !== 'google') {
+    throw new ConfigError(
+      'SMS_PROVIDER=twilio requires MAPS_PROVIDER=google: a real Traveller must never be offered a made-up Route.',
+    );
+  }
+
   return {
     nodeEnv,
     logLevel: value.LOG_LEVEL ?? 'info',
@@ -399,6 +420,7 @@ export function loadConfig(env: RawEnv): Config {
     jobOverdueGraceMin: value.JOB_OVERDUE_GRACE_MIN ?? WATCHDOG_DEFAULTS.JOB_OVERDUE_GRACE_MIN,
     deadmanUrl: value.DEADMAN_URL,
     smsProvider,
+    mapsProvider,
     twilioStatusCallbackUrl: value.TWILIO_STATUS_CALLBACK_URL,
     publicBaseUrl: value.PUBLIC_BASE_URL,
     deliveryWaitMin: value.DELIVERY_WAIT_MIN ?? MAIL_DEFAULTS.DELIVERY_WAIT_MIN,

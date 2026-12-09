@@ -49,7 +49,7 @@ export const declarationStep = pgEnum('declaration_step', [
   'start_point',
   'destination',
   'departure',
-  'arrival',
+  'route',
   'hours_slept',
   'physical_condition',
   'mental_condition',
@@ -190,6 +190,10 @@ export const journey = pgTable(
     destination: text('destination'),
     plannedDeparture: timestamp('planned_departure', { withTimezone: true }),
     expectedArrival: timestamp('expected_arrival', { withTimezone: true }),
+    /** The numbered Routes offered for this Journey, stored once and never changed (docs/adr/0014). */
+    routeOffer: jsonb('route_offer'),
+    /** The Traveller's reply: the number of the Route they will take, into `route_offer.routes`. */
+    routeChoice: smallint('route_choice'),
     handsFree: boolean('hands_free'),
     declaredWeather: weatherCondition('declared_weather'),
     /** The Traveller's words when they answered "other" (weather reply 7). */
@@ -230,8 +234,12 @@ export const journey = pgTable(
       sql`${t.expectedArrival} is null or ${t.plannedDeparture} is null or ${t.expectedArrival} > ${t.plannedDeparture}`,
     ),
   check(
+    'journey_route_choice_range',
+    sql`${t.routeChoice} is null or ${t.routeChoice} between 1 and 3`,
+  ),
+  check(
     'journey_close_reason_values',
-    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed')`,
+    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed', 'no_routes')`,
   ),
   check(
     'journey_monitor_close_recorded',
@@ -721,7 +729,8 @@ export type CloseReason =
   | 'not_started'
   | 'arrived'
   | 'bad_input'
-  | 'monitor_closed';
+  | 'monitor_closed'
+  | 'no_routes';
 
 export type JourneyState = (typeof journeyState.enumValues)[number];
 export type DeclarationStep = (typeof declarationStep.enumValues)[number];
