@@ -1,0 +1,1 @@
+ALTER TABLE "outage" ADD COLUMN "admins_emailed_at" timestamp with time zone;

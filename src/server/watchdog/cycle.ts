@@ -4,6 +4,7 @@ import { addMinutes, type Clock } from '../clock';
 import type { Config } from '../config';
 import type { Database } from '../db/client';
 import {
+  claimAdminNotice,
   closeOutage,
   countOverdueJobs,
   findOpenOutage,
@@ -19,10 +20,16 @@ import type { Outage } from '../db/schema';
 import {
   degradedModeMonitor,
   degradedModeTraveller,
+  degradedModeEmail,
+  monitoringRestoredEmail,
   monitoringRestored,
 } from '../domain/messages';
 import { assessHealth, formatReasons, type HealthVerdict } from '../domain/health';
 import type { MessageGateway } from '../gateway/message-gateway';
+import type { EmailBody } from '../domain/messages';
+import type { Mailer } from '../mail/mailer';
+import { sendToAll } from '../mail/send-to-all';
+import { listAdminEmails } from '../db/repo/console-member';
 import type { Logger } from '../log';
 import { sendDirect } from './send-direct';
 
@@ -45,6 +52,8 @@ export interface WatchdogDeps {
   readonly log: Logger;
   /** The Watchdog's own gateway instance, never the worker's. */
   readonly gateway: MessageGateway;
+  /** Emails the Admins about Degraded Mode and its recovery. */
+  readonly mailer: Mailer;
   readonly config: Config;
   /**
    * Pings the external dead-man URL. Injected so a test makes no network call,
@@ -164,6 +173,24 @@ async function announceRestored(
 }
 
 /**
+ * Emails every Admin. An empty list is logged: a Degraded Mode nobody was told
+ * about is the silence this process exists to prevent.
+ */
+async function emailAdmins(
+  deps: WatchdogDeps,
+  outageId: string,
+  email: EmailBody,
+  what: string,
+): Promise<void> {
+  const recipients = await listAdminEmails(deps.db, null);
+  if (recipients.length === 0) {
+    deps.log.error(`watchdog: ${what} has no Admin to email`, { outageId });
+    return;
+  }
+  await sendToAll(deps, recipients, email, what, { outageId });
+}
+
+/**
  * Runs one cycle and returns what it found, so the caller can log or test it.
  *
  * A cycle never throws for an unhealthy system: being unhealthy is the case it
@@ -210,6 +237,18 @@ export async function runWatchdogCycle(deps: WatchdogDeps): Promise<HealthVerdic
     const episode = open ?? (await openOutage(deps.db, formatReasons(verdict.reasons), now));
     const journeys = await findUnderwayJourneys(deps.db);
     const sent = await announceDegraded(deps, episode, journeys, now);
+    if (await claimAdminNotice(deps.db, episode.id, now)) {
+      await emailAdmins(
+        deps,
+        episode.id,
+        degradedModeEmail({
+          since: episode.startedAt,
+          reasons: episode.reasons,
+          journeysUnderway: journeys.length,
+        }),
+        'Degraded Mode',
+      );
+    }
 
     deps.log.warn('watchdog: Waycheck is in Degraded Mode', {
       outageId: episode.id,
@@ -229,6 +268,12 @@ export async function runWatchdogCycle(deps: WatchdogDeps): Promise<HealthVerdic
     if (closed) {
       const journeys = await findUnderwayJourneys(deps.db);
       const sent = await announceRestored(deps, closed, journeys, now);
+      await emailAdmins(
+        deps,
+        closed.id,
+        monitoringRestoredEmail({ startedAt: closed.startedAt, endedAt: now }),
+        'monitoring restored',
+      );
       deps.log.info('watchdog: monitoring is restored', {
         outageId: closed.id,
         startedAt: closed.startedAt.toISOString(),

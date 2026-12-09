@@ -3,7 +3,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { recoverStrandedClaims } from '@/server/db/repo/message-log';
 import { readBeat, recordBeat, WATCHDOG_PROCESS, WORKER_PROCESS } from '@/server/db/repo/watchdog';
-import { journey, messageLog, outage, type Journey, type MessageLog } from '@/server/db/schema';
+import {
+  authMember,
+  authOrganization,
+  authUser,
+  journey,
+  messageLog,
+  outage,
+  type Journey,
+  type MessageLog,
+} from '@/server/db/schema';
 import {
   degradedModeMonitor,
   degradedModeTraveller,
@@ -64,6 +73,7 @@ beforeEach(async () => {
     log: harness.log,
     gateway: harness.gateway,
     config: harness.config,
+    mailer: harness.mailer,
     pingDeadman: async (url) => {
       pinged.push(url);
     },
@@ -472,4 +482,83 @@ describe('fail closed', () => {
     expect(after?.state).toBe('underway');
     expect(await outbound('start_confirmation')).toHaveLength(1);
   });
+});
+
+describe('Degraded Mode and its recovery reach the Admins', () => {
+  // protects: each Admin of the Company is emailed the Degraded Mode notice once however many cycles the outage lasts; the Monitor is not
+  // fails_when: an Admin is emailed twice across cycles, or a Monitor is emailed the platform notice
+  // no_claim: does not prove the email leaves the host (LogMailer records it)
+  it('emails each Admin once across the cycles of one outage', async () => {
+    await seedAdmins();
+    await beatSecondsAgo(600);
+    await runWatchdogCycle(deps);
+    harness.clock.advanceMinutes(5);
+    await beatSecondsAgo(600);
+    await runWatchdogCycle(deps);
+
+    expect(harness.mailer.sent.map((m) => m.to).sort()).toEqual(['a@example.com', 'b@example.com']);
+    expect(harness.mailer.sent[0]?.subject).toBe(
+      'Waycheck is in Degraded Mode: monitoring is interrupted',
+    );
+  });
+
+  // protects: recovery emails each Admin once, and a healthy cycle after it sends nothing more
+  // fails_when: the restored notice is repeated on every healthy cycle
+  // no_claim: does not cover the texts, which the recovery describe covers
+  it('emails each Admin once on recovery, and not again on the next healthy cycle', async () => {
+    await seedAdmins();
+    await beatSecondsAgo(600);
+    await runWatchdogCycle(deps);
+    harness.clock.advanceMinutes(5);
+    await beatSecondsAgo(5);
+    await runWatchdogCycle(deps);
+    harness.clock.advanceMinutes(5);
+    await beatSecondsAgo(5);
+    await runWatchdogCycle(deps);
+
+    const restored = harness.mailer.sent.filter((m) => m.subject === 'Waycheck monitoring is restored');
+    expect(restored.map((m) => m.to).sort()).toEqual(['a@example.com', 'b@example.com']);
+  });
+
+  // protects: an outage with no Admin to email is logged at error, so the silence is visible
+  // fails_when: the outage opens with no record that nobody was emailed
+  // no_claim: does not cover the Admins' own inboxes
+  it('logs an error when there is no Admin to email', async () => {
+    await beatSecondsAgo(600);
+    await runWatchdogCycle(deps);
+
+    expect(harness.mailer.sent).toEqual([]);
+    const errors = harness.logs.filter((line) => line.level === 'error').map((line) => line.msg);
+    expect(errors).toContain('watchdog: Degraded Mode has no Admin to email');
+  });
+
+  /** Two Admins of the Company and a Monitor, who is not emailed about the platform. */
+  async function seedAdmins(): Promise<void> {
+    await harness.db
+      .insert(authOrganization)
+      .values({ id: fixture.company.id, name: 'Test Co', slug: 'test-co', createdAt: NOW });
+    const members = [
+      { email: 'a@example.com', role: 'admin' },
+      { email: 'b@example.com', role: 'admin' },
+      { email: 'monitor@example.com', role: 'monitor' },
+    ];
+    for (const [index, member] of members.entries()) {
+      const userId = `auth-watchdog-${String(index)}`;
+      await harness.db.insert(authUser).values({
+        id: userId,
+        name: member.email,
+        email: member.email,
+        emailVerified: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await harness.db.insert(authMember).values({
+        id: `member-watchdog-${String(index)}`,
+        organizationId: fixture.company.id,
+        userId,
+        role: member.role,
+        createdAt: NOW,
+      });
+    }
+  }
 });

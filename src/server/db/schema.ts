@@ -650,6 +650,8 @@ export const outage = pgTable(
     endedAt: timestamp('ended_at', { withTimezone: true }),
     /** The failing checks, comma-separated, as the Watchdog found them. */
     reasons: text('reasons').notNull(),
+    /** When the Admins were emailed about this episode. Null until then, so the email goes out once. */
+    adminsEmailedAt: timestamp('admins_emailed_at', { withTimezone: true }),
     createdAt,
     updatedAt,
   },

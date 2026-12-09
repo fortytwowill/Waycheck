@@ -4,6 +4,7 @@ import { assertLocalDatabaseTarget } from './server/db/target';
 import { startErrorReporting } from './server/error-reporting';
 import { getDb } from './server/db/client';
 import { createGateway } from './server/gateway/create-gateway';
+import { createMailer } from './server/mail/create-mailer';
 import { createLogger } from './server/log';
 import { assertTimeZoneAgreement } from './server/tz-guard';
 import { startTracing, withSpan } from './server/tracing';
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
     clock: systemClock,
     log,
     gateway: createGateway(config, log),
+    mailer: createMailer(config, log),
     config,
     pingDeadman,
   };

@@ -22,6 +22,8 @@ import {
   monitorAlertMissedCheckIn,
   monitorAlertNotArrived,
   startConfirmation,
+  degradedModeEmail,
+  monitoringRestoredEmail,
 } from '@/server/domain/messages';
 
 /**
@@ -350,5 +352,36 @@ describe('enrolment copy', () => {
     const input = { travellerName: 'Riley', companyName: 'Test Co', smsNumber: '+14035550100' };
     expect(travellerWelcomeText(input)).toContain('JOURNEY to +14035550100');
     expect(travellerWelcomeEmail(input).text).toContain('CANCEL');
+  });
+});
+
+describe('the platform notices emailed to Admins', () => {
+  // protects: Degraded Mode names when it began, what it found and how many Journeys were underway, so an Admin can act without the logs
+  // fails_when: the subject does not say monitoring is interrupted, or the start time or reasons are missing
+  // no_claim: does not check the wording beyond these facts
+  it('states the interruption, its start time, the reasons and the Journeys underway', () => {
+    const email = degradedModeEmail({
+      since: new Date('2026-07-15T16:00:00.000Z'),
+      reasons: 'worker_heartbeat_stale',
+      journeysUnderway: 2,
+    });
+
+    expect(email.subject).toBe('Waycheck is in Degraded Mode: monitoring is interrupted');
+    expect(email.text).toContain('2026-07-15T16:00:00.000Z');
+    expect(email.text).toContain('What it found: worker_heartbeat_stale');
+    expect(email.text).toContain('Journeys underway: 2');
+  });
+
+  // protects: the recovery email names the start and end of the interruption, so the Admin knows its length
+  // fails_when: either instant is missing, or the subject does not say monitoring is restored
+  // no_claim: does not cover who receives it
+  it('states the start and end of the interruption on recovery', () => {
+    const email = monitoringRestoredEmail({
+      startedAt: new Date('2026-07-15T16:00:00.000Z'),
+      endedAt: new Date('2026-07-15T16:05:00.000Z'),
+    });
+
+    expect(email.subject).toBe('Waycheck monitoring is restored');
+    expect(email.text).toContain('from 2026-07-15T16:00:00.000Z to 2026-07-15T16:05:00.000Z');
   });
 });

@@ -75,6 +75,23 @@ export async function openOutage(exec: Executor, reasons: string, now: Date): Pr
 }
 
 /**
+ * Claims the right to email the Admins about an episode. Only the first caller
+ * wins, so a Degraded Mode is announced once however many cycles see it.
+ */
+export async function claimAdminNotice(
+  exec: Executor,
+  outageId: string,
+  now: Date,
+): Promise<boolean> {
+  const rows = await exec
+    .update(outage)
+    .set({ adminsEmailedAt: now, updatedAt: now })
+    .where(and(eq(outage.id, outageId), isNull(outage.adminsEmailedAt)))
+    .returning({ id: outage.id });
+  return rows.length > 0;
+}
+
+/**
  * Ends an outage. Returns `undefined` when it was already closed, which is how a
  * second cycle learns not to send the recovery texts twice.
  */

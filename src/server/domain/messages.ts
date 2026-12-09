@@ -349,6 +349,40 @@ export function undeliveredAlertEmail(input: UndeliveredAlertInput): EmailBody {
 }
 
 /**
+ * The Degraded Mode email to every Admin. An Admin has an email address and no
+ * phone, so the platform's notices reach them as mail.
+ */
+export function degradedModeEmail(input: {
+  readonly since: Date;
+  readonly reasons: string;
+  readonly journeysUnderway: number;
+}): EmailBody {
+  return {
+    subject: 'Waycheck is in Degraded Mode: monitoring is interrupted',
+    text:
+      `Waycheck found itself unhealthy at ${input.since.toISOString()}.\n\n` +
+      `What it found: ${input.reasons}\n` +
+      `Journeys underway: ${String(input.journeysUnderway)}\n\n` +
+      'Travellers on the road and their Monitors have been texted. No Journey can start ' +
+      'until monitoring is restored. Check the worker process and the database.',
+  };
+}
+
+/** The recovery email to every Admin, `SPEC.md` Reliability 4. */
+export function monitoringRestoredEmail(input: {
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+}): EmailBody {
+  return {
+    subject: 'Waycheck monitoring is restored',
+    text:
+      'Monitoring is working again. ' +
+      `The interruption lasted from ${input.startedAt.toISOString()} to ${input.endedAt.toISOString()}. ` +
+      'Travellers and Monitors have been texted. Journeys can start again.',
+  };
+}
+
+/**
  * Why a START was refused. `SPEC.md` Reliability 8: a Journey nobody can be
  * alerted about is not safe, so the refusal is deliberate and says so.
  */
