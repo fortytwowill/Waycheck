@@ -1,0 +1,20 @@
+# Push review gates as parallel steps of ONE host workflow (hermesione-ci templates/woodpecker/review.yaml): the run takes as
+# long as the slowest gate, not the sum. Starts after `ci`, and also when `ci` fails (`when.status`; `runs_on` is deprecated).
+labels:
+  type: host
+skip_clone: true
+depends_on: [ci]
+when:
+  - event: [push, manual]
+    status: [success, failure]  # also after a failed ci
+steps:
+  - name: kodus
+    image: bash
+    depends_on: []
+    commands:
+      - /opt/ci-stack/gate/kodus-gate
+  - name: strix
+    image: bash
+    depends_on: []
+    commands:
+      - /opt/ci-stack/gate/strix-gate
