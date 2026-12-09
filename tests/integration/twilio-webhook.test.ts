@@ -3,8 +3,12 @@ import twilio from 'twilio';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ConfigError, loadConfig, resetConfigCache } from '@/server/config';
+import { askApprover } from '@/server/approval-flow';
+import { findApprovalById, insertPendingApproval } from '@/server/db/repo/approval';
+import { insertArrivalExtension } from '@/server/db/repo/arrival-extension';
 import { insertOutbound } from '@/server/db/repo/message-log';
-import { journey, messageLog } from '@/server/db/schema';
+import { findList } from '@/server/db/repo/person';
+import { authUser, fallback, journey, messageLog, person } from '@/server/db/schema';
 
 import { POST as inbound } from '../../app/api/sms/route';
 import { POST as receipt } from '../../app/api/sms/status/route';
@@ -204,6 +208,71 @@ describe('the inbound webhook', () => {
     const response = await inbound(request(INBOUND_URL, partial, sign(INBOUND_URL, partial)));
 
     expect(response.status).toBe(400);
+  });
+
+  // protects: a signed YES from the Approver asked decides the Approval through the real route
+  // fails_when: the route answers anything but 204, or the Approval is not approved
+  // no_claim: does not cover an Approver who was never asked (approval.test.ts does)
+  it('approves a pending Approval on a signed YES from the Approver asked', async () => {
+    const approverPhone = '+14035550104';
+    await harness.db.insert(authUser).values({
+      id: 'auth-monitor',
+      name: 'Morgan Monitor',
+      email: 'monitor@example.com',
+      emailVerified: true,
+      createdAt: START,
+      updatedAt: START,
+    });
+    const [alex] = await harness.db
+      .insert(person)
+      .values({ companyId: fixture.company.id, name: 'Alex Approver', phone: approverPhone, role: 'approver', consent: 'granted' })
+      .returning();
+    await harness.db.insert(fallback).values({ companyId: fixture.company.id, ladder: 'approver', personId: alex!.id, position: 1 });
+    const [underway] = await harness.db
+      .insert(journey)
+      .values({
+        companyId: fixture.company.id,
+        travellerId: fixture.traveller.id,
+        monitorId: fixture.monitor.id,
+        state: 'underway',
+        startPoint: 'Calgary',
+        destination: 'Red Deer',
+        plannedDeparture: START,
+        expectedArrival: new Date(START.getTime() + 180 * 60_000),
+        handsFree: true,
+        startedAt: START,
+        lastInboundAt: START,
+        createdAt: START,
+        updatedAt: START,
+      })
+      .returning();
+    const extension = await insertArrivalExtension(
+      harness.db,
+      {
+        journeyId: underway!.id,
+        seq: 1,
+        requestedByUserId: 'auth-monitor',
+        previousArrival: new Date(START.getTime() + 180 * 60_000),
+        newArrival: new Date(START.getTime() + 300 * 60_000),
+        reason: 'Traffic at Airdrie',
+        riskScoreBefore: 5,
+        riskScoreAfter: 6,
+      },
+      START,
+    );
+    const pending = await insertPendingApproval(
+      harness.db,
+      { companyId: fixture.company.id, journeyId: underway!.id, arrivalExtensionId: extension.id },
+      START,
+    );
+    const [entry] = await findList(harness.db, fixture.company.id, 'approver');
+    await askApprover({ exec: harness.db, jobs: [], now: START, config: harness.config, log: harness.log }, pending, entry!);
+
+    const yes = { MessageSid: 'SM00000000000000000000000000000002', From: approverPhone, To: '+14035550100', Body: 'YES' };
+    const response = await inbound(request(INBOUND_URL, yes, sign(INBOUND_URL, yes)));
+
+    expect(response.status).toBe(204);
+    expect((await findApprovalById(harness.db, pending.id))?.state).toBe('approved');
   });
 });
 
