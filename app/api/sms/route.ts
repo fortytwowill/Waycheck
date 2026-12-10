@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
+import { findCompanyBySmsNumber } from '@/server/db/repo/person';
 import { handleInbound } from '@/server/inbound/handle-inbound';
 import { webContext } from '@/server/web-context';
 import { webDeps } from '@/server/web-deps';
@@ -34,7 +35,16 @@ const inboundSchema = z.object({
 
 export async function POST(request: Request): Promise<Response> {
   const context = webContext();
-  const verified = await verifyTwilioWebhook(request, context, '/api/sms', 'inbound webhook');
+  const verified = await verifyTwilioWebhook(
+    request,
+    context,
+    '/api/sms',
+    'inbound webhook',
+    async (params) => {
+      if (!params.To) return undefined;
+      return (await findCompanyBySmsNumber(context.db, params.To))?.id;
+    },
+  );
   if (verified instanceof Response) return verified;
 
   const parsed = inboundSchema.safeParse(verified.params);

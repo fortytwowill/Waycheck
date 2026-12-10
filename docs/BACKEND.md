@@ -146,8 +146,10 @@ During declaration, the answer is read for the current step and class matching i
 | `declaring` | `cancelled` | hands-free answer `NO` | `close_reason` `no_hands_free`; send block message |
 | `declaring` | `cancelled` | `CANCEL` | `close_reason` `traveller_cancelled` |
 | `declaring` | `expired` | `declaration.expire` finds idle past `DECLARATION_IDLE_MIN` | `close_reason` `idle_timeout` |
+| `declaring` | `cancelled` | `routes.offer` finds no Route that fits, or Google Maps gives none | `close_reason` `no_routes`; send `journey_cancelled` |
 | `declaring` | `ready` | hands-free answer `YES` | send summary; schedule `ready.expire` at departure + `READY_EXPIRY_MIN` |
 | `ready` | `cancelled` | `CANCEL` | `close_reason` `traveller_cancelled` |
+| `ready` | `cancelled` | a departure Approval is denied, by an Approver or by timeout | `close_reason` `approval_denied`; text the Traveller `departure_denied`. The Monitor is not texted |
 | `ready` | `expired` | `ready.expire` | `close_reason` `not_started` |
 | `ready` | `underway` | `START` | set `started_at`; create Check-ins; schedule `checkin.prompt` jobs and `arrival.prompt`; send start confirmation |
 | `underway` | `arrived` | `ARRIVED`, or `YES` after arrival prompt | set `arrived_at`, `close_reason` `arrived`; send thanks; text the Journey's Monitor `monitor_arrival_notice`; withdraw a pending Approval |
@@ -167,6 +169,8 @@ An **Arrival Extension** (`POST /api/console/journeys/:id/extension`: new time `
 | `flagged` | `acknowledged` | Monitor presses Acknowledge in the Console (`POST /api/console/journeys/:id/acknowledge`: every flagged Check-in on the Journey, in one transaction). `acknowledged_at` is set once; the Journey stays underway |
 | `flagged` | `confirmed` | Traveller replies `OK` late. `flag_alerted_at` stays set as the record |
 | `acknowledged` | `confirmed` | Traveller replies `OK` late. `acknowledged_at` stays set as the record |
+| `scheduled` | `skipped` | Monitor resumes an Incident (`resolveIncidentByMonitor`): a Check-in that came due during the Incident is not prompted |
+| `prompted` | `skipped` | Monitor resumes an Incident while the Check-in still waits for a reply |
 
 The ladder is `SPEC.md` "Escalation ladders": prompt, T1, call, T2, Monitor.
 A Check-in waiting for a keypress is **still `prompted`**; the call is recorded
@@ -249,7 +253,7 @@ Triggered by `JOURNEY`. Idle text from a person with no Journey: "Text JOURNEY t
 | `start_point` | Where are you starting from? | 2 to 100 characters |
 | `destination` | Where are you going? | 2 to 100 characters |
 | `departure` | What time are you leaving today? For example 14:30 or 3pm. | `HH:MM`, `HHMM`, `3pm`, `3 pm`, `3:00 pm`, case ignored; Company time zone, today, not more than `DEPARTURE_PAST_TOLERANCE_MIN` in the past. A bare hour such as `3` is refused as ambiguous |
-| `arrival` | What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today. | Same forms as `departure`; later today in the Company time zone, after departure, duration at most `MAX_JOURNEY_HOURS`. Duration is measured between instants, so it stays correct across a daylight-saving change |
+| `route` | no typed question: the numbered Routes come from `routes.offer` and are texted as one list. Reply with the number of the Route you will take | a number that is one of the listed Routes. The expected arrival is the departure plus that Route's Estimated Duration: its driving time plus 10 minutes of Break Allowance per driving hour |
 | `hours_slept` | How many hours did you sleep last night? Reply with a number, for example 7. | a number 0 to 24, optionally followed by `h`, `hr`, `hrs`, `hour` or `hours`; a comma or a point for the decimal |
 | `physical_condition` | How do you feel physically? Reply with a number. 1 well rested, 2 tired, 3 unwell. | one integer 1 to 3 |
 | `mental_condition` | How do you feel mentally? Reply with a number. 1 calm and focused, 2 a little stressed, 3 very stressed. | one integer 1 to 3 |
@@ -297,8 +301,10 @@ Library: `pg-boss`. Verify its current API with `bunx ctx7@latest docs` when ins
 | `checkin.voice.window` | the call + `VOICE_REPLY_WINDOW_MIN` (T2) | if Check-in still `prompted`: mark `flagged`, queue Monitor alert. The last rung of the Check-in ladder |
 | `arrival.prompt` | effective arrival time (`dueArrival`: the latest Arrival Extension, else `started_at` plus the declared duration) | if `underway`, `arrival_prompt_sent_at` null and now is not before the due time: set it, queue prompt, schedule `arrival.alert`. The claim also requires `extension_count` unchanged, so an extension committed meanwhile makes it fail |
 | `arrival.alert` | prompt time + `ARRIVAL_ALERT_WAIT_MIN` | if `underway`, `arrival_alert_sent_at` null and the prompt has waited its full time: set it, queue Monitor alert. Same `extension_count` condition |
-| `approval.timeout` | `askApprover` time + `APPROVAL_TIMEOUT_MIN` | if the Approval is still `pending` and still asking that position: ask the next Approver on the list, or deny it with cause `timeout` when nobody is left. A Journey no longer `underway` withdraws it |
-| `sources.check` | Journey becomes `ready` | asks Google (geocoding, current weather at both ends, driving route), sunrise-sunset.org and each configured Road Conditions feed, then stores what they said in `source_check` for audit. Never changes the Risk Score. A source that fails is recorded as failed, so the job completes; it throws only when the Journey does not exist or has no declaration. A saved key that cannot be opened is recorded with "The saved key could not be opened on this server." |
+| `approval.timeout` | `askApprover` time + `APPROVAL_TIMEOUT_MIN` | if the Approval is still `pending` and still asking that position: ask the next Approver on the list, or deny it with cause `timeout` when nobody is left. A Journey no longer `underway` withdraws an extension Approval; a departure Approval is withdrawn once the Journey is no longer `ready` |
+| `sources.check` | Journey becomes `ready` | asks Google (geocoding and current weather at both ends), sunrise-sunset.org and each configured Road Conditions feed, along the Route the Traveller chose, then stores what they said in `source_check` for audit. Never changes the Risk Score. A source that fails is recorded as failed, so the job completes; it throws only when the Journey does not exist, has no declaration or has no chosen Route. A saved key that cannot be opened is recorded with "The saved key could not be opened on this server." |
+| `routes.offer` | the declaration reaches step `route` (queued after the departure answer) | asks Google Maps for up to three driving Routes (`MAPS_PROVIDER`), keeps those that fit (at most `MAX_JOURNEY_HOURS`, arriving on the departure's day in the Company's zone), stores them as `route_offer` and texts the numbered list. If none fits, or the lookup fails, cancels the Journey with `close_reason` `no_routes` and texts why. It does not retry |
+| `messaging.check` | hourly (`MESSAGING_CHECK_CRON`), and once for a Company when its Settings are saved | probes the Company's Twilio account and sending number, stores the verdict in `messaging_health`, and emails the Company's Admins when messaging goes down or comes back. A failing verdict refuses START |
 
 Rules for every handler:
 
@@ -319,7 +325,7 @@ interface MessageGateway {
 - `FakeGateway` returns a synthetic SID, records the message in memory for tests, and logs it. It can be told to fail a number of times, so tests exercise retry. Its SID carries a random run id, because `provider_sid` is uniquely indexed and a counter that restarts at 1 collides with rows an earlier run left behind.
 - `placeCall` is the channel switch. The provider fetches the words from `/api/voice/script` when the call connects, so the row's id travels in the URL rather than its body. `message.send` places a call instead of a text when the row's `channel` is `voice`.
 - `TwilioGateway` sends for real. `src/server/gateway/twilio-gateway.ts` and `src/server/gateway/twilio-signature.ts` are the only files permitted to import `twilio`; the eslint ban holds everywhere else (invariant 5).
-- `createGateway(config, log)` chooses. It returns `FakeGateway` unless `SMS_PROVIDER=twilio`, whatever `NODE_ENV` says, so sending for real is an explicit act. `config.ts` refuses to start a `twilio` process without `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `PUBLIC_BASE_URL`.
+- `createGateway(config, log, db)` chooses. It returns `FakeGateway` unless `SMS_PROVIDER=twilio`, whatever `NODE_ENV` says, so sending for real is an explicit act. Each text is sent with its own Company's Twilio credentials from Settings. `config.ts` refuses to start a `twilio` process without `WAYCHECK_CREDENTIALS_KEY`, `PUBLIC_BASE_URL` and `MAPS_PROVIDER=google`.
 
 ### Webhooks
 
@@ -422,10 +428,11 @@ stays `ready`, so START works as soon as monitoring is back.
 | `JOB_OVERDUE_GRACE_MIN` | 5 | yes |
 | `VOICE_REPLY_WINDOW_MIN` | 10 | yes. T2, the keypress window on the Voice Confirmation |
 | `DEADMAN_URL` | unset | yes. The Watchdog warns at startup when it is unset |
-| `SMS_PROVIDER` | `fake` | yes. `twilio` also requires the three below |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | unset | yes |
+| `SMS_PROVIDER` | `fake` | yes. `twilio` also requires `WAYCHECK_CREDENTIALS_KEY`, `PUBLIC_BASE_URL` and `MAPS_PROVIDER=google` |
+| `WAYCHECK_CREDENTIALS_KEY` | unset | yes. Seals each Company's Twilio token. Credentials are saved per Company in Settings, not in the environment |
 | `PUBLIC_BASE_URL` | unset | yes. Required for `twilio`: Twilio signs the URL it calls |
 | `TWILIO_STATUS_CALLBACK_URL` | unset | yes. Without it a send never reaches `delivered` |
+| `MAPS_PROVIDER` | `fake` | yes. `google` asks Google Maps for Routes with the Company's saved key. `twilio` requires `google` |
 | `DELIVERY_WAIT_MIN` | 5 | yes. The delivery wait D in `SPEC.md` Reliability 1 |
 | `SMTP_HOST` | unset | yes. Unset means `LogMailer`: email is written at `warn`, not sent |
 | `SMTP_PORT` | 1025 | yes. The same value publishes the Mailpit container's SMTP port in `docker-compose.yml`; `MAILPIT_UI_PORT` (default 8025) publishes its inbox. Set both when another project already owns 1025 and 8025 |
@@ -445,12 +452,8 @@ stays `ready`, so START works as soon as monitoring is back.
 
 These are accepted only because the slice is test-only. Each has a child issue.
 
-- There is no web console at all: no Better Auth, no role gate and no page a Monitor or an Admin can open. The Live Board's data layer is built, `readLiveBoard` in `src/server/db/repo/live-board.ts` with the staleness and health rules in `src/server/domain/live-board.ts`, but nothing serves it over HTTP, and that is deliberate: the board shows a Traveller's whereabouts and phone number, so it waits for Better Auth and the role model rather than being exposed to anyone who knows the URL. Until the page lands, an Undelivered Alert is visible only in the email to the operator and in a log line. (Console with Better Auth and Live Board.)
 - A Journey keeps the Monitor it was declared with. Moving someone else to the top of the Monitor list changes the Monitor of Journeys declared afterwards, not of ones already underway: their alerts still go to the original Monitor first, then to everyone else on the list in order. There is no way yet to hand a live Journey to a new Monitor. (Console.)
-- Twilio credentials come from the environment rather than from the encrypted per-Company rows that `adr/0001-companies-supply-their-own-service-keys.md` calls for, so one deployment carries one Company's Twilio account. (Settings page.)
-- Degraded Mode texts the Traveller and the Monitor, not the Admins: no Admin identity exists until Better Auth lands, and `SPEC.md` Reliability 4 wants all three. (Console with Better Auth.)
-- The Undelivered Alert emails the operator only, where `SPEC.md` wants every Admin as well. The same missing Admin identity is the reason. (Console with Better Auth.)
-- The hourly per-Company messaging health check in `SPEC.md` Reliability 8 is not built. The gateway it would send through exists; what is missing is a real Twilio account to measure against, because a check that only ever sees `FakeGateway` succeed would prove nothing. START failing closed on an open outage is the whole of Reliability 8 today. (Messaging health check.)
-- Approval triggers only when an extension raises the Risk Score past the threshold. `SPEC.md`'s "extension past sunset needs Approval" waits for the Daylight Window. An Approver has no Check-in or arrival alerts yet, so Reliability 2's "Monitor **or Approver** alert" is still half built. (Daylight Window.)
+- The hourly messaging health check (`messaging.check`, `src/server/jobs/handlers/messaging-check.ts`) runs on its schedule and on Settings save, and refuses START while it fails. It has only been run against `FakeGateway`: the Twilio probe has not been measured against a real account, so the README warning stays.
+- Approval covers an extension that raises the Risk Score past the threshold, and a departure that needs it (Risk Score, phone coverage or the Daylight Window). An Arrival Extension past sunset does not yet raise Approval. An Approver has no Check-in or arrival alerts yet, so Reliability 2's "Monitor **or Approver** alert" is still half built. (Approver alerts; Daylight Window for extensions.)
 - Inbound texts are linked to their Journey only from this change on; older `message_log` rows have a null `journey_id` and do not appear on a timeline. (No backfill planned.)
 - `phone.ts` accepts `+1` North American Numbering Plan numbers only, a shortcut documented at `src/server/domain/phone.ts:9`. The first Company outside the NANP needs `libphonenumber-js` in its place. (First Company outside the NANP.)

@@ -5,7 +5,7 @@ import type {
   RoadCondition,
   WeatherCondition,
 } from '../db/schema';
-import { formatWallTime } from './parse-time';
+import { formatDuration, formatWallTime } from './parse-time';
 import { riskBreakdown, WEATHER_POINTS, type RiskFactor } from './risk-score';
 import { isInTheDark, type SourceCheckResult } from './source-check';
 import { MS_PER_MINUTE } from '../clock';
@@ -102,15 +102,6 @@ const FEED_LABEL: Readonly<Record<SourceCheckResult['roads']['feeds'][number]['s
   road_manitoba: 'Manitoba 511',
   road_bc: 'DriveBC',
 };
-
-/** "2 h 5 min", "2 h", "45 min": whole minutes, a zero part left out. */
-function duration(totalMinutes: number): string {
-  const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
-  const minutes = totalMinutes % MINUTES_PER_HOUR;
-  return [hours > 0 ? `${String(hours)} h` : '', minutes > 0 || hours === 0 ? `${String(minutes)} min` : '']
-    .filter((part) => part !== '')
-    .join(' ');
-}
 
 function withNote(text: string, note: string | null): string {
   return note ? `${text}: ${note}` : text;
@@ -241,7 +232,7 @@ function durationSources(input: EvaluationInput, result: SourceCheckResult): Che
     arrival !== null &&
     arrival.getTime() - departure.getTime() < route.durationSec * 1000;
   return {
-    sources: [`Google estimates ${duration(minutes)} of driving${distance}.`],
+    sources: [`Google estimates ${formatDuration(minutes)} of driving${distance}.`],
     flag: shorter ? 'Shorter than the drive' : null,
   };
 }
@@ -278,7 +269,7 @@ export function buildRiskEvaluation(input: EvaluationInput): {
 
   const declaredDuration =
     departure && arrival
-      ? `${duration(Math.round((arrival.getTime() - departure.getTime()) / MS_PER_MINUTE))}, ${formatWallTime(departure, zone)}–${formatWallTime(arrival, zone)}`
+      ? `${formatDuration(Math.round((arrival.getTime() - departure.getTime()) / MS_PER_MINUTE))}, ${formatWallTime(departure, zone)}–${formatWallTime(arrival, zone)}`
       : DASH;
 
   const said: Readonly<Record<RiskFactor, string>> = {

@@ -1,12 +1,16 @@
-import { decideApproval } from '../approval-flow';
+import { approvalSubject, decideApproval, type ApprovalSubject } from '../approval-flow';
 import { findPendingApprovalAskedOf } from '../db/repo/approval';
-import { findArrivalExtensionById } from '../db/repo/arrival-extension';
-import { findJourneyParties } from '../db/repo/journey';
+import { findJourneyParties, type JourneyParties } from '../db/repo/journey';
 import type { Executor } from '../db/client';
 import { linkInboundToJourney } from '../db/repo/message-log';
 import type { Company, Person } from '../db/schema';
 import type { Deps } from '../deps';
-import { approvalAnswerAck, approvalReprompt } from '../domain/messages';
+import {
+  approvalAnswerAck,
+  approvalReprompt,
+  departureApprovalAnswerAck,
+  departureApprovalReprompt,
+} from '../domain/messages';
 import { classifyReply } from '../domain/reply';
 import type { PendingJob } from '../jobs/queues';
 import { queueText } from '../outbox';
@@ -33,15 +37,8 @@ export async function routeApproverText(input: {
   await linkInboundToJourney(exec, input.inboundId, pending.journeyId, now);
 
   const parties = await findJourneyParties(exec, pending.journeyId);
-  const extension = await findArrivalExtensionById(exec, pending.arrivalExtensionId);
-  if (!parties || !extension) {
-    throw new Error(`approval ${pending.id} lost its Journey or extension`);
-  }
-  const base = {
-    travellerName: parties.traveller.name,
-    newArrival: extension.newArrival,
-    zone: company.timeZone,
-  };
+  if (!parties) throw new Error(`approval ${pending.id} lost its Journey`);
+  const subject = await approvalSubject(exec, pending);
   const ctx = { exec, jobs, now, config: deps.config, log: deps.log };
   const send = (purpose: string, body: string, dedupeKey: string) =>
     queueText(
@@ -68,11 +65,44 @@ export async function routeApproverText(input: {
     );
     await send(
       'approval_answer_ack',
-      approvalAnswerAck({ ...base, approved, monitorName: parties.monitor.name }),
+      ackBody(subject, parties, company.timeZone, approved),
       `approval_answer_ack:${pending.id}`,
     );
   } else {
-    await send('approval_reprompt', approvalReprompt(base), `approval_reprompt:${input.inboundId}`);
+    await send(
+      'approval_reprompt',
+      repromptBody(subject, parties, company.timeZone),
+      `approval_reprompt:${input.inboundId}`,
+    );
   }
   return true;
+}
+
+function ackBody(
+  subject: ApprovalSubject,
+  parties: JourneyParties,
+  zone: string,
+  approved: boolean,
+): string {
+  if (subject.kind === 'departure') {
+    return departureApprovalAnswerAck({ approved, travellerName: parties.traveller.name });
+  }
+  return approvalAnswerAck({
+    approved,
+    travellerName: parties.traveller.name,
+    newArrival: subject.extension.newArrival,
+    zone,
+    monitorName: parties.monitor.name,
+  });
+}
+
+function repromptBody(subject: ApprovalSubject, parties: JourneyParties, zone: string): string {
+  if (subject.kind === 'departure') {
+    return departureApprovalReprompt({ travellerName: parties.traveller.name });
+  }
+  return approvalReprompt({
+    travellerName: parties.traveller.name,
+    newArrival: subject.extension.newArrival,
+    zone,
+  });
 }

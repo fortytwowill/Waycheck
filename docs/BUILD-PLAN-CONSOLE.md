@@ -12,10 +12,19 @@ webhooks, Voice Confirmation (Monitor and Traveller), Fallback lists, the
 time-zone guard, the Live Board, **Console slice 1** — Better Auth (magic link,
 organizations as Companies per ADR 0004), the role gate, and the Live Board
 page with staleness and health banners — plus the Console issues below marked
-**Built**: C2 acknowledge and close, C3, C5, S1 and S3's SMS approval flow.
+**Built**: C2 acknowledge and close, C3's Settings page and sealed credentials, C5, S1 and S3's SMS approval flow.
 `bun run seed` bootstraps the organization and two sign-in identities.
 
-Still open, in priority order: C4, S2, S4, S5.
+Still open: C4, C3's gateway wiring, S2 (the gate; the fetch is built), S4 (numbered Routes; the Routes client is built), S5.
+
+Finish plan. Each step lands with its own tests and green gates. The README and the public post keep their "not ready for real travellers" warning until steps 1 to 5 are done.
+
+1. **S3 verify.** Test the Approver's YES/NO reply, the Console approval card and the no-answer ladder end to end. S2 and S4 both route through Approval, so nothing else builds on it until it is verified.
+2. **C4 messaging health check.** Hourly per-Company job via `boss.schedule`, a pure verdict function, a stored health flag per Company, START refused while the flag is failing (`startRefusedDegraded`), the red banner on the Live Board, and the Admin email. Depends on C3 credentials, which are built.
+3. **S4 numbered Routes.** Ask for Routes at declaration: `computeRoutes` returning alternatives, a numbered reply, the chosen Route stored, and its polyline replacing the straight-line road corridor (`ROAD_EVENT_CORRIDOR_KM`). A Maps failure fails closed.
+4. **S2 Daylight Window gate.** Declaration goes to Approval (via step 1) when the start or destination falls outside the window, START checks the projected arrival, and a failed sun lookup fails closed. Uses the sun times already fetched.
+5. **S5 Incidents.** `INCIDENT` keyword and type reply in `reply.ts`, a paused state for Check-in and arrival timers (record the pause semantics in an ADR first), Monitor resolves with a mandatory note, then resume or close through `transitions.ts`.
+6. **SPEC items not yet in this plan.** `STOP` (ends texts, tells the Monitor and Admin), `STATUS`, the company-editable Check-in Frequency table with risk tightening, and CSV report output. Each is its own child issue.
 
 ## Issue C2 — Monitor acknowledge and close — **Built**
 
@@ -48,11 +57,14 @@ The original spec, with what shipped:
   (`console-journeys`). No test yet drives a late OK on an acknowledged Check-in
   end to end.
 
-## Issue C3 — Settings page and per-Company credentials (ADR 0001) — **Built**
+## Issue C3 — Settings page and per-Company credentials (ADR 0001) — **Partly built**
 
 The Settings page ships with the Messaging credentials (Twilio) card, Email
 (Resend), sources and watchdog sections, and Fallback list management (the
-Contacts card). The bullets below are the original spec.
+Contacts card), and Twilio credentials are sealed at rest. Not built: the gateway
+does not read them yet, because `src/server/gateway/create-gateway.ts` still reads
+`TWILIO_*` from the environment. The bullets below are the original spec; the
+gateway bullet is the part still open.
 
 
 - Admin-only page: Twilio (Account SID, Auth Token, sending number or
@@ -102,9 +114,9 @@ does not carry the score yet.
 - **Check-in frequency tightening above the threshold** comes with S2's
   Company configuration table, not here.
 
-## Issue S2 — Daylight Window (external, fail closed) — **Not built**
+## Issue S2 — Daylight Window (external, fail closed) — **Partly built**
 
-No sunrise or sunset client exists in `src/`; night travel stays unverified.
+Built: sunrise and sunset fetched for start and destination (`sunriseSunsetUrl` and `parseSun` in `src/server/sources/`), stored by the `sources.check` job, and shown in the risk evaluation lines. Not built: the gate. Nothing refuses a Journey or sends it to Approval when it falls outside the window, and START does not check it. Night travel is still scored from the Traveller's answer only.
 
 - Sunrise/sunset for start and destination from a configurable open API
   (open-meteo has no key); client injected as a port, mocked in tests.
@@ -134,9 +146,9 @@ The original spec follows.
   timeout, Traveller told and allowed to resubmit.
 - Depends on S1 (risk above threshold) and S2 (outside window).
 
-## Issue S4 — Routes and Maps (ADR pending) — **Not built**
+## Issue S4 — Routes and Maps (ADR pending) — **Partly built**
 
-No Google Maps client exists in `src/`.
+Built: the Routes API client (`computeRoutes` and `parseRoute` in `src/server/sources/check.ts`) and the per-Company Google key (`google_maps_key_encrypted`). Not built: the numbered Route choice. `parseRoute` reads only `routes[0]`, the declaration flow never asks for a Route, and road events are matched against a straight line from start to destination.
 
 - Google Maps Directions for numbered Routes with Estimated Duration
   (driving time + Break Allowance, default 10 min/hour) and Road Conditions

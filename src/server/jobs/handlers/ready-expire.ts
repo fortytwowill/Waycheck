@@ -1,3 +1,4 @@
+import { withdrawPendingApproval } from '../../approval-flow';
 import { findById, transitionJourney } from '../../db/repo/journey';
 import type { Deps } from '../../deps';
 import { journeyClosed } from '../../domain/messages';
@@ -43,6 +44,7 @@ export async function runReadyExpire(deps: Deps, payload: unknown): Promise<void
     }
 
     await transitionJourney(tx, current, 'expired', { closeReason: 'not_started' }, now);
+    await withdrawPendingApproval(tx, current.id, now);
     await queueText(
       tx,
       jobs,

@@ -4,7 +4,7 @@ import { findAwaitingReply } from '@/server/db/repo/check-in';
 import { findById } from '@/server/db/repo/message-log';
 import { voiceCheckInScript } from '@/server/domain/messages';
 import { alertCallTwiml, checkInCallTwiml } from '@/server/domain/voice';
-import { twimlResponse, verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
+import { companyOfMessageId, twimlResponse, verifyTwilioWebhook } from '@/server/gateway/twilio-webhook';
 import { webContext } from '@/server/web-context';
 
 /**
@@ -28,7 +28,13 @@ async function handle(request: Request): Promise<Response> {
   const context = webContext();
   const { config, db, log } = context;
 
-  const verified = await verifyTwilioWebhook(request, context, '/api/voice/script', 'voice script');
+  const verified = await verifyTwilioWebhook(
+    request,
+    context,
+    '/api/voice/script',
+    'voice script',
+    companyOfMessageId(db),
+  );
   if (verified instanceof Response) return verified;
 
   const parsed = querySchema.safeParse({

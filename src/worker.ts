@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     db,
     clock: systemClock,
     log,
-    gateway: createGateway(config, log),
+    gateway: createGateway(config, log, db),
     mailer: createMailer(config, log),
     config,
     enqueue: boss.enqueue,

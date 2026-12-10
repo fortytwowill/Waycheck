@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getConfig, resetConfigCache } from '@/server/config';
@@ -8,6 +9,7 @@ import {
   authOrganization,
   authSession,
   authUser,
+  company,
   companyCredential,
   fallback,
   person,
@@ -53,6 +55,8 @@ afterAll(() => {
 });
 
 let harness: Harness;
+// The PUT queues a messaging check. The harness's recording enqueue stands in for pg-boss.
+vi.mock('@/server/web-deps', () => ({ webDeps: async () => harness.deps }));
 let fixture: Awaited<ReturnType<typeof seedFixture>>;
 let adminToken = '';
 const now = new Date('2026-07-15T16:00:00.000Z');
@@ -147,6 +151,20 @@ describe('the settings API', () => {
     expect(rows[0]?.twilioAuthTokenEncrypted).not.toBe(CREDENTIALS.twilioAuthToken);
   });
 
+  /**
+   * card:
+   *   protects: saving Company credentials queues a messaging check for that Company
+   *     at once, so a corrected token clears START without waiting for the next hour
+   *   fails_when: no check is queued on save, or it is queued for another Company
+   */
+  it('queues one messaging check for the Company on save', async () => {
+    await credentialsPut(settingsRequest('PUT', CREDENTIALS));
+
+    const checks = harness.enqueued.filter((job) => job.queue === 'messaging.check');
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.payload).toEqual({ companyId: fixture.company.id });
+  });
+
   it('never renders the token back in the settings payload', async () => {
     await credentialsPut(settingsRequest('PUT', CREDENTIALS));
 
@@ -154,6 +172,29 @@ describe('the settings API', () => {
     const raw = JSON.stringify(await response.json());
     expect(raw).not.toContain(CREDENTIALS.twilioAuthToken);
     expect(raw).toContain(CREDENTIALS.twilioAccountSid);
+  });
+
+  it('moves the Company sending number to the one saved', async () => {
+    const response = await credentialsPut(
+      settingsRequest('PUT', { ...CREDENTIALS, twilioFromNumber: '+14035550177' }),
+    );
+    expect(response.status).toBe(200);
+
+    const [row] = await harness.db.select().from(company).where(eq(company.id, fixture.company.id));
+    expect(row?.smsNumber).toBe('+14035550177');
+  });
+
+  it('refuses a sending number that belongs to another Company and changes nothing', async () => {
+    await harness.db
+      .insert(company)
+      .values({ name: 'Other Co', timeZone: 'America/Edmonton', smsNumber: '+14035550199' });
+    const response = await credentialsPut(
+      settingsRequest('PUT', { ...CREDENTIALS, twilioFromNumber: '+14035550199' }),
+    );
+    expect(response.status).toBe(409);
+
+    const [row] = await harness.db.select().from(company).where(eq(company.id, fixture.company.id));
+    expect(row?.smsNumber).toBe(fixture.company.smsNumber);
   });
 
   it('refuses a Monitor with 403 on reads and writes', async () => {

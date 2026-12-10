@@ -37,6 +37,16 @@ export const QUEUE_PAYLOADS = {
    */
   'sources.check': journeyId,
   /**
+   * Offers the numbered Routes once the departure is known, so the Traveller can
+   * choose one (docs/adr/0014). Stores the list and asks, or cancels the Journey.
+   */
+  'routes.offer': journeyId,
+  /**
+   * The messaging health check: one Company when `companyId` is given (on save),
+   * otherwise every Company (the hourly schedule).
+   */
+  'messaging.check': z.object({ companyId: z.uuid().optional() }),
+  /**
    * The Approver asked at `position` has had `APPROVAL_TIMEOUT_MIN` to answer: ask
    * the next one, or deny the extension when nobody is left.
    */

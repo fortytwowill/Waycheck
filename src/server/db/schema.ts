@@ -49,7 +49,7 @@ export const declarationStep = pgEnum('declaration_step', [
   'start_point',
   'destination',
   'departure',
-  'arrival',
+  'route',
   'hours_slept',
   'physical_condition',
   'mental_condition',
@@ -95,6 +95,7 @@ export const checkInState = pgEnum('check_in_state', [
   'confirmed',
   'flagged',
   'acknowledged',
+  'skipped',
 ]);
 
 export const messageDirection = pgEnum('message_direction', ['inbound', 'outbound']);
@@ -190,6 +191,10 @@ export const journey = pgTable(
     destination: text('destination'),
     plannedDeparture: timestamp('planned_departure', { withTimezone: true }),
     expectedArrival: timestamp('expected_arrival', { withTimezone: true }),
+    /** The numbered Routes offered for this Journey, stored once and never changed (docs/adr/0014). */
+    routeOffer: jsonb('route_offer'),
+    /** The Traveller's reply: the number of the Route they will take, into `route_offer.routes`. */
+    routeChoice: smallint('route_choice'),
     handsFree: boolean('hands_free'),
     declaredWeather: weatherCondition('declared_weather'),
     /** The Traveller's words when they answered "other" (weather reply 7). */
@@ -230,8 +235,12 @@ export const journey = pgTable(
       sql`${t.expectedArrival} is null or ${t.plannedDeparture} is null or ${t.expectedArrival} > ${t.plannedDeparture}`,
     ),
   check(
+    'journey_route_choice_range',
+    sql`${t.routeChoice} is null or ${t.routeChoice} between 1 and 3`,
+  ),
+  check(
     'journey_close_reason_values',
-    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed')`,
+    sql`${t.closeReason} is null or ${t.closeReason} in ('no_hands_free', 'traveller_cancelled', 'idle_timeout', 'not_started', 'arrived', 'bad_input', 'monitor_closed', 'no_routes', 'approval_denied')`,
   ),
   check(
     'journey_monitor_close_recorded',
@@ -398,9 +407,14 @@ export const approval = pgTable(
     journeyId: uuid('journey_id')
       .notNull()
       .references(() => journey.id, { onDelete: 'restrict' }),
-    arrivalExtensionId: uuid('arrival_extension_id')
-      .notNull()
-      .references(() => arrivalExtension.id, { onDelete: 'restrict' }),
+    /** Null only on a departure Approval, which is asked about the planned times below. */
+    arrivalExtensionId: uuid('arrival_extension_id').references(() => arrivalExtension.id, {
+      onDelete: 'restrict',
+    }),
+    departureAt: timestamp('departure_at', { withTimezone: true }),
+    arrivalAt: timestamp('arrival_at', { withTimezone: true }),
+    /** The reasons from departure-approval.ts, comma-joined. Set only with the departure times. */
+    reasons: text('reasons'),
     /** Written only through transitionApproval. */
     state: approvalState('state').notNull().default('pending'),
     /** Who is being asked now; null only when the Approver list was empty. */
@@ -425,9 +439,18 @@ export const approval = pgTable(
       'approval_denied_has_cause',
       sql`(${t.state} = 'denied') = (${t.denialCause} is not null)`,
     ),
+    check(
+      'approval_subject',
+      sql`(${t.arrivalExtensionId} is null) = (${t.departureAt} is not null)
+        and (${t.departureAt} is null) = (${t.arrivalAt} is null)
+        and (${t.arrivalAt} is null) = (${t.reasons} is null)`,
+    ),
     index('approval_pending_journey_idx')
       .on(t.journeyId)
       .where(sql`${t.state} = 'pending'`),
+    uniqueIndex('approval_departure_uniq')
+      .on(t.journeyId)
+      .where(sql`${t.arrivalExtensionId} is null`),
   ],
 );
 
@@ -650,6 +673,8 @@ export const outage = pgTable(
     endedAt: timestamp('ended_at', { withTimezone: true }),
     /** The failing checks, comma-separated, as the Watchdog found them. */
     reasons: text('reasons').notNull(),
+    /** When the Admins were emailed about this episode. Null until then, so the email goes out once. */
+    adminsEmailedAt: timestamp('admins_emailed_at', { withTimezone: true }),
     createdAt,
     updatedAt,
   },
@@ -665,6 +690,85 @@ export const outage = pgTable(
       .where(sql`${t.endedAt} is null`),
   ],
 );
+
+/**
+ * The hourly messaging health check's latest verdict for one Company. `failingSince`
+ * is set while the check fails and marks when the current run of failures began, so
+ * the recovery mail can say how long it lasted.
+ */
+export const messagingHealth = pgTable(
+  'messaging_health',
+  {
+    companyId: uuid('company_id')
+      .primaryKey()
+      .references(() => company.id, { onDelete: 'cascade' }),
+    ok: boolean('ok').notNull(),
+    detail: text('detail').notNull(),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+    failingSince: timestamp('failing_since', { withTimezone: true }),
+    updatedAt,
+  },
+  (t) => [check('messaging_health_failing_since', sql`(${t.ok}) = (${t.failingSince} is null)`)],
+);
+
+export const incidentState = pgEnum('incident_state', ['open', 'resolved']);
+
+/**
+ * A problem the Traveller reports on an underway Journey (`docs/adr/0015`). While
+ * one is open the timer jobs do nothing for that Journey. At most one is open per
+ * Journey, enforced by the partial unique index. The Monitor resolves it from the
+ * Console with a note; the Journey's own arrival resolves it with no note.
+ */
+export const incident = pgTable(
+  'incident',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => company.id, { onDelete: 'restrict' }),
+    journeyId: uuid('journey_id')
+      .notNull()
+      .references(() => journey.id, { onDelete: 'restrict' }),
+    /** Written only by src/server/domain/transitions.ts. */
+    state: incidentState('state').notNull().default('open'),
+    /** What the Traveller said happened, chosen from a numbered list. Null until they answer. */
+    type: text('type'),
+    reportedAt: timestamp('reported_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    /** How it was resolved: resumed, closed by a Monitor, or the Traveller arrived. */
+    resolution: text('resolution'),
+    resolvedByUserId: text('resolved_by_user_id').references(() => authUser.id, {
+      onDelete: 'restrict',
+    }),
+    note: text('note'),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [
+    uniqueIndex('incident_one_open_per_journey')
+      .on(t.journeyId)
+      .where(sql`${t.state} = 'open'`),
+    check(
+      'incident_type_values',
+      sql`${t.type} is null or ${t.type} in ('breakdown', 'road_closure', 'accident', 'weather_change', 'other')`,
+    ),
+    check(
+      'incident_resolution_values',
+      sql`${t.resolution} is null or ${t.resolution} in ('resumed', 'closed', 'arrived')`,
+    ),
+    check(
+      'incident_resolved_recorded',
+      sql`(${t.state} = 'resolved') = (${t.resolvedAt} is not null and ${t.resolution} is not null)`,
+    ),
+    check(
+      'incident_resolver_and_note',
+      sql`${t.resolution} is null or ${t.resolution} = 'arrived' or (${t.resolvedByUserId} is not null and char_length(${t.note}) between 1 and 500)`,
+    ),
+  ],
+);
+
+export type Incident = typeof incident.$inferSelect;
+export type IncidentState = (typeof incidentState.enumValues)[number];
 
 export type Company = typeof company.$inferSelect;
 export type NewCompany = typeof company.$inferInsert;
@@ -699,7 +803,9 @@ export type CloseReason =
   | 'not_started'
   | 'arrived'
   | 'bad_input'
-  | 'monitor_closed';
+  | 'monitor_closed'
+  | 'no_routes'
+  | 'approval_denied';
 
 export type JourneyState = (typeof journeyState.enumValues)[number];
 export type DeclarationStep = (typeof declarationStep.enumValues)[number];
@@ -886,6 +992,8 @@ export const allTables = [
   person,
   company,
   outage,
+  messagingHealth,
+  incident,
   heartbeat,
   bugReport,
   tzBaseline,
@@ -913,7 +1021,6 @@ export const companyCredential = pgTable('company_credential', {
   // may save outside-service keys before it saves Twilio.
   twilioAccountSid: text('twilio_account_sid'),
   twilioAuthTokenEncrypted: text('twilio_auth_token_encrypted'),
-  twilioFromNumber: text('twilio_from_number'),
   /** Sealed like the Twilio token. One key serves Routes, Geocoding and Weather. */
   googleMapsKeyEncrypted: text('google_maps_key_encrypted'),
   roadAlbertaKeyEncrypted: text('road_alberta_key_encrypted'),

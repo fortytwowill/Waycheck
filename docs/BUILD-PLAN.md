@@ -10,7 +10,7 @@ Companies need to know that a person driving alone is still fine. The full desig
 
 ## Current state
 
-Verified 2026-11-06: the slice below is built, along with the children listed under "Child issues that follow", on the branch `feat/foundation-outbox`, eleven commits ahead of `main` with a clean tree and no pull request yet. `docs/adr/` now holds nine ADRs. The gates are green: `pnpm typecheck` and `pnpm lint` report nothing, `pnpm test` runs 464 tests in 31 files and every one passes, coverage on `src/server/domain` is 99.59% of lines against the 80% floor set below, and the last three CI runs are green. No Twilio account is in use, `SMS_PROVIDER` defaults to `fake`, so no real SMS can be sent, and nothing here is safe for a real Traveller until the Console lands.
+Verified 2026-11-06: the slice below is built, along with the children listed under "Child issues that follow", on the branch `feat/foundation-outbox`, eleven commits ahead of `main` with a clean tree and no pull request yet. `docs/adr/` now holds nine ADRs. The gates are green: `pnpm typecheck` and `pnpm lint` report nothing, `pnpm test` runs 464 tests in 31 files and every one passes, coverage on `src/server/domain` is 99.59% of lines against the 80% floor set below, and the last three CI runs are green. No Twilio account is in use, `SMS_PROVIDER` defaults to `fake`, so no real SMS can be sent. The Console has landed since; nothing is safe for a real Traveller until the open items in `docs/BUILD-PLAN-CONSOLE.md` are done.
 
 ## Proposed change
 
@@ -116,22 +116,21 @@ Routes and Maps, Daylight Window, Risk Score, Approval, Incidents, Voice Confirm
 
 Watchdog and Degraded Mode is **done**: `src/watchdog.ts`, `bun run watchdog`, the
 `heartbeat` and `outage` tables, and START failing closed on an open outage. Two
-parts of it wait on other children, and both are recorded under "Known gaps" in
-`docs/BACKEND.md`: Degraded Mode cannot text the Admins until Better Auth gives
-an Admin an identity, and the per-Company messaging health check needs Twilio.
+parts of it are still open, both recorded under "Known gaps" in `docs/BACKEND.md`:
+Degraded Mode texts the Traveller and the Monitor but not the Admins, and the
+per-Company messaging health check (C4) is not built.
 
 Twilio gateway and webhook is **done**: `TwilioGateway`, `createGateway`,
-`POST /api/sms` and `POST /api/sms/status`, both signature-verified. Two things
-it did not do: credentials are still environment variables rather than encrypted
-per-Company rows (`docs/adr/0001`, the Settings page child), and a failed alert
-still has no Fallback or Undelivered Alert behind it.
+`POST /api/sms` and `POST /api/sms/status`, both signature-verified. Still open:
+`createGateway` sends with the environment's `TWILIO_*` values. The Settings page
+stores Twilio credentials sealed per Company (`docs/adr/0001`), but nothing reads
+them to send yet (C3).
 
 Delivery confirmation and the Undelivered Alert are **done**: the
 `message.confirm` job, the `Mailer` port with its SMTP and logging
-implementations, one SMS retry, and the Undelivered Alert email. The Fallback
-list and the voice call that `SPEC.md` Reliability 2 places between the retry and
-the Undelivered Alert are not built, so the escalation skips from the retry to
-the operator.
+implementations, one SMS retry, and the Undelivered Alert email. The email goes
+only to `OPERATOR_EMAIL`; Admins do not receive it yet. The voice call and the
+Fallback list between the retry and the alert are built too (below).
 
 Voice for Monitor alerts is **done**, which `SPEC.md:91` puts before the
 Traveller's Voice Confirmation: `placeCall`, the `message_channel` column, the
@@ -153,7 +152,7 @@ role gate at `/console/live-board`. The Console also ships Reports, Settings
 (per-Company credentials, Fallback contacts, email, sources, watchdog) and
 Travellers enrolment. The Bug Report footer is built too.
 
-Still to come: the hourly per-Company messaging health check (C4), the Daylight Window (S2), Routes and Maps (S4), and Incidents (S5). Monitor acknowledge (C2) is built. Risk Score is built (S1); Approval is partly built (S3), see `docs/BUILD-PLAN-CONSOLE.md` for what is verified.
+Still to come: the hourly per-Company messaging health check (C4), the Daylight Window (S2), Routes and Maps (S4), Incidents (S5), and the gateway reading per-Company Twilio credentials (C3). Monitor acknowledge (C2) is built. Risk Score is built (S1); Approval is partly built (S3), see `docs/BUILD-PLAN-CONSOLE.md` for what is verified.
 
 ## Related
 

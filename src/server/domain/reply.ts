@@ -7,7 +7,16 @@
  * match would confirm a Check-in the Traveller never sent.
  */
 
-export type ReplyClass = 'JOURNEY' | 'CANCEL' | 'START' | 'OK' | 'YES' | 'NO' | 'ARRIVED' | 'TEXT';
+export type ReplyClass =
+  | 'JOURNEY'
+  | 'CANCEL'
+  | 'START'
+  | 'OK'
+  | 'YES'
+  | 'NO'
+  | 'ARRIVED'
+  | 'INCIDENT'
+  | 'TEXT';
 
 const THUMBS_UP = '\u{1F44D}';
 
@@ -24,6 +33,7 @@ const CLASSES: ReadonlyMap<string, ReplyClass> = new Map([
   ['NO', 'NO'],
   ['N', 'NO'],
   ['ARRIVED', 'ARRIVED'],
+  ['INCIDENT', 'INCIDENT'],
 ] satisfies readonly (readonly [string, ReplyClass])[]);
 
 /** Variation selectors a phone keyboard appends to an emoji. */

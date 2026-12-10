@@ -5,6 +5,7 @@ import type {
   EnrolmentState,
   JourneyState,
   MessageStatus,
+  IncidentState,
 } from '../db/schema';
 
 /**
@@ -24,6 +25,8 @@ export type JourneyFrom = JourneyState | null;
 
 export type ApprovalFrom = ApprovalState | null;
 
+export type IncidentFrom = IncidentState | null;
+
 export type EnrolmentFrom = EnrolmentState | null;
 
 /** "No row yet": an outbox message is born `pending`, `sending` (Watchdog direct send) or `received`. */
@@ -32,7 +35,14 @@ export type MessageFrom = MessageStatus | null;
 /** "No person yet": an approved Enrolment creates the person already consenting. */
 export type ConsentFrom = ConsentStatus | null;
 
-export type TransitionEntity = 'journey' | 'check_in' | 'approval' | 'enrolment' | 'message' | 'consent';
+export type TransitionEntity =
+  | 'journey'
+  | 'check_in'
+  | 'approval'
+  | 'enrolment'
+  | 'message'
+  | 'consent'
+  | 'incident';
 
 export class InvalidTransitionError extends Error {
   override readonly name = 'InvalidTransitionError';
@@ -56,14 +66,31 @@ export const JOURNEY_EDGES: ReadonlyMap<JourneyFrom, ReadonlySet<JourneyState>> 
 ] satisfies readonly (readonly [JourneyFrom, ReadonlySet<JourneyState>])[]);
 
 export const CHECK_IN_EDGES: ReadonlyMap<CheckInState, ReadonlySet<CheckInState>> = new Map([
-  ['scheduled', new Set<CheckInState>(['prompted'])],
-  ['prompted', new Set<CheckInState>(['confirmed', 'flagged'])],
+  ['scheduled', new Set<CheckInState>(['prompted', 'skipped'])],
+  ['prompted', new Set<CheckInState>(['confirmed', 'flagged', 'skipped'])],
   // A late OK still confirms. flag_alerted_at stays set, so the Monitor alert
   // that already went out remains on the record.
   ['flagged', new Set<CheckInState>(['acknowledged', 'confirmed'])],
   // A Monitor says they are calling. A late OK still confirms it.
   ['acknowledged', new Set<CheckInState>(['confirmed'])],
 ] satisfies readonly (readonly [CheckInState, ReadonlySet<CheckInState>])[]);
+
+/**
+ * An Incident (`docs/adr/0015`) is opened by the Traveller and resolved once by the
+ * Monitor or by arrival. A resolved one never reopens; a second Incident is a new row.
+ */
+export const INCIDENT_EDGES: ReadonlyMap<IncidentFrom, ReadonlySet<IncidentState>> = new Map([
+  [null, new Set<IncidentState>(['open'])],
+  ['open', new Set<IncidentState>(['resolved'])],
+] satisfies readonly (readonly [IncidentFrom, ReadonlySet<IncidentState>])[]);
+
+export function canIncidentTransition(from: IncidentFrom, to: IncidentState): boolean {
+  return INCIDENT_EDGES.get(from)?.has(to) ?? false;
+}
+
+export function assertIncidentTransition(from: IncidentFrom, to: IncidentState): void {
+  if (!canIncidentTransition(from, to)) throw new InvalidTransitionError('incident', from, to);
+}
 
 /** An Approval is asked once, then decided or withdrawn; a decided one never moves again. */
 export const APPROVAL_EDGES: ReadonlyMap<ApprovalFrom, ReadonlySet<ApprovalState>> = new Map([

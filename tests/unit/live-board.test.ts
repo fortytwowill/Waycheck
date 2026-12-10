@@ -97,7 +97,13 @@ describe('boardHealth', () => {
 // no_claim: does not prove the icon is drawn; this is the verdict, not the pixels
 describe('boardStatus', () => {
   const staleAfterSec = 90;
-  const base = { heartbeatAgeSec: 10, staleAfterSec, outageOpen: false, lastRefreshFailed: false };
+  const base = {
+    heartbeatAgeSec: 10,
+    staleAfterSec,
+    outageOpen: false,
+    lastRefreshFailed: false,
+    messagingDown: false,
+  };
 
   it('is ok with a fresh beat, no outage and a good refresh', () => {
     expect(boardStatus(base)).toBe('ok');
@@ -113,6 +119,10 @@ describe('boardStatus', () => {
 
   it('is critical after a failed refresh, however healthy the last board was', () => {
     expect(boardStatus({ ...base, lastRefreshFailed: true })).toBe('critical');
+  });
+
+  it('is critical while messaging is down, however fresh the beat', () => {
+    expect(boardStatus({ ...base, messagingDown: true })).toBe('critical');
   });
 
   it('is only a warning on a late beat before the Watchdog declares an outage', () => {

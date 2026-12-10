@@ -1,6 +1,8 @@
 import { requestApproval, withdrawPendingApproval } from '../approval-flow';
 import { RISK_SCORE_THRESHOLD_DEFAULT } from '../config';
 import { insertArrivalExtension } from '../db/repo/arrival-extension';
+import type { Executor } from '../db/client';
+import { findOpenIncident, resolveIncident } from '../db/repo/incident';
 import { createScheduled, findByJourney, setTotal } from '../db/repo/check-in';
 import { findDeclaredCondition } from '../db/repo/declared-condition';
 import {
@@ -10,7 +12,7 @@ import {
   StaleJourneyError,
   transitionJourney,
 } from '../db/repo/journey';
-import type { ApprovalState, DenialCause } from '../db/schema';
+import type { ApprovalState, DenialCause, Journey } from '../db/schema';
 import type { Deps } from '../deps';
 import { assessExtension, parseExtensionTime, type ExtensionTimeErrorCode } from '../domain/extension';
 import { arrivalExtended, journeyClosed } from '../domain/messages';
@@ -41,40 +43,8 @@ export async function closeJourneyByMonitor(
     if (!current || current.companyId !== input.companyId) return { kind: 'not_found' };
     if (current.state !== 'underway') return { kind: 'not_underway' };
 
-    try {
-      await transitionJourney(
-        tx,
-        current,
-        'arrived',
-        {
-          arrivedAt: now,
-          closeReason: 'monitor_closed',
-          closedByUserId: input.userId,
-          closeNote: input.note,
-        },
-        now,
-      );
-    } catch (error) {
-      if (error instanceof StaleJourneyError) return { kind: 'not_underway' };
-      throw error;
-    }
-
-    await withdrawPendingApproval(tx, current.id, now);
-    // Later Check-in and arrival jobs need no cancelling: each re-checks `underway`.
-    await queueText(
-      tx,
-      jobs,
-      {
-        companyId: current.companyId,
-        personId: current.travellerId,
-        journeyId: current.id,
-        purpose: 'journey_closed_by_monitor',
-        body: journeyClosed('monitor_closed'),
-        dedupeKey: `journey_closed_by_monitor:${current.id}`,
-      },
-      now,
-    );
-    return { kind: 'closed' };
+    const closed = await closeJourneyInTx(tx, jobs, current, { userId: input.userId, note: input.note }, now);
+    return closed ? { kind: 'closed' } : { kind: 'not_underway' };
   });
 
   await enqueueAll(deps.enqueue, jobs);
@@ -85,6 +55,53 @@ export async function closeJourneyByMonitor(
     });
   }
   return outcome;
+}
+
+/**
+ * Closes an underway Journey inside the caller's transaction: the Traveller is
+ * texted that it is closed, and an open Incident is resolved as `closed` with the
+ * same Monitor and note. False when the Journey is no longer underway.
+ */
+export async function closeJourneyInTx(
+  tx: Executor,
+  jobs: PendingJob[],
+  current: Journey,
+  by: { readonly userId: string; readonly note: string },
+  now: Date,
+): Promise<boolean> {
+  try {
+    await transitionJourney(
+      tx,
+      current,
+      'arrived',
+      { arrivedAt: now, closeReason: 'monitor_closed', closedByUserId: by.userId, closeNote: by.note },
+      now,
+    );
+  } catch (error) {
+    if (error instanceof StaleJourneyError) return false;
+    throw error;
+  }
+
+  await withdrawPendingApproval(tx, current.id, now);
+  const open = await findOpenIncident(tx, current.id);
+  if (open) {
+    await resolveIncident(tx, open, { resolution: 'closed', resolvedByUserId: by.userId, note: by.note }, now);
+  }
+  // Later Check-in and arrival jobs need no cancelling: each re-checks `underway`.
+  await queueText(
+    tx,
+    jobs,
+    {
+      companyId: current.companyId,
+      personId: current.travellerId,
+      journeyId: current.id,
+      purpose: 'journey_closed_by_monitor',
+      body: journeyClosed('monitor_closed'),
+      dedupeKey: `journey_closed_by_monitor:${current.id}`,
+    },
+    now,
+  );
+  return true;
 }
 
 export type ExtendOutcome =

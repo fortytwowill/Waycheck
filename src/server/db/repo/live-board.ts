@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 
 import { WATCHDOG_INTERVAL_DEFAULT_SEC } from '../../config';
 import { WATCHDOG_PURPOSES_SQL } from './message-log';
+import { findMessagingHealth } from './messaging-health';
 import { toDate, toDateOrNull, type RawTimestamp } from './raw-timestamp';
 import { readWatchdogIntervalSec } from './platform-setting';
 import { findOpenOutage, readBeat, WATCHDOG_PROCESS, WORKER_PROCESS } from './watchdog';
@@ -48,6 +49,10 @@ export interface BoardRow {
   readonly extensionCount: number;
   /** The newest Approval on the Journey, if an extension ever needed one. */
   readonly approvalState: ApprovalState | null;
+  /** An Incident is open on this Journey: the timers are paused (`docs/adr/0015`). */
+  readonly incidentOpen: boolean;
+  /** What the Traveller said the Incident is; null until they answer. */
+  readonly incidentType: string | null;
 }
 
 export interface BoardHealthData {
@@ -62,6 +67,11 @@ export interface BoardHealthData {
   readonly watchdogNextCheckInSec: number | null;
   /** The interval set in Settings, which the countdown restarts from. */
   readonly watchdogIntervalSec: number;
+  /** Whether the Company's last messaging check failed, so no Journey can start. */
+  readonly messagingDown: boolean;
+  readonly messagingDetail: string | null;
+  /** When the current run of messaging failures began, or null while it passes. */
+  readonly messagingSince: Date | null;
 }
 
 export interface LiveBoard {
@@ -96,6 +106,8 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     risk_score: number | null;
     extension_count: number;
     approval_state: ApprovalState | null;
+    incident_open: boolean;
+    incident_type: string | null;
   }>(sql`
     select
       j.id                as journey_id,
@@ -109,7 +121,7 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
                           as expected_arrival,
       j.risk_score        as risk_score,
       j.extension_count   as extension_count,
-      (select a.state from approval a where a.journey_id = j.id
+      (select a.state from approval a where a.journey_id = j.id and a.arrival_extension_id is not null
          order by a.created_at desc limit 1)                      as approval_state,
       (select max(c.replied_at) from check_in c
          where c.journey_id = j.id and c.state = 'confirmed')     as last_check_in_at,
@@ -123,7 +135,11 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
          where ml.journey_id = j.id
            and ml.direction = 'outbound'
            and ml.status in ('undelivered', 'failed')
-           and ml.purpose not in (${WATCHDOG_PURPOSES_SQL}))       as undelivered_alert_count
+           and ml.purpose not in (${WATCHDOG_PURPOSES_SQL}))       as undelivered_alert_count,
+      exists (select 1 from incident i where i.journey_id = j.id and i.state = 'open')
+                                                               as incident_open,
+      (select i.type from incident i where i.journey_id = j.id and i.state = 'open')
+                                                               as incident_type
     from journey j
     join person t on t.id = j.traveller_id
     join person m on m.id = j.monitor_id
@@ -149,6 +165,8 @@ async function readRows(exec: Executor, companyId: string): Promise<readonly Boa
     riskScore: row.risk_score,
     extensionCount: row.extension_count,
     approvalState: row.approval_state,
+    incidentOpen: row.incident_open,
+    incidentType: row.incident_type,
   }));
 }
 
@@ -167,12 +185,13 @@ export async function readLiveBoard(
   now: Date,
   companyId: string,
 ): Promise<LiveBoard> {
-  const [rows, beatAt, outage, watchdogBeatAt, storedIntervalSec] = await Promise.all([
+  const [rows, beatAt, outage, watchdogBeatAt, storedIntervalSec, messaging] = await Promise.all([
     readRows(exec, companyId),
     readBeat(exec, WORKER_PROCESS),
     findOpenOutage(exec),
     readBeat(exec, WATCHDOG_PROCESS),
     readWatchdogIntervalSec(exec),
+    findMessagingHealth(exec, companyId),
   ]);
   const watchdogIntervalSec = storedIntervalSec ?? WATCHDOG_INTERVAL_DEFAULT_SEC;
 
@@ -193,6 +212,9 @@ export async function readLiveBoard(
                 MS_PER_SECOND,
             ),
       watchdogIntervalSec,
+      messagingDown: messaging?.ok === false,
+      messagingDetail: messaging?.ok === false ? messaging.detail : null,
+      messagingSince: messaging?.ok === false ? messaging.failingSince : null,
     },
     readAt: now,
   };

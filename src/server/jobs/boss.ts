@@ -1,6 +1,11 @@
 import { PgBoss } from 'pg-boss';
 
-import { JOB_RETRY_DELAY_SECONDS, JOB_RETRY_LIMIT, MESSAGE_SWEEP_CRON } from '../config';
+import {
+  JOB_RETRY_DELAY_SECONDS,
+  JOB_RETRY_LIMIT,
+  MESSAGE_SWEEP_CRON,
+  MESSAGING_CHECK_CRON,
+} from '../config';
 import type { Logger } from '../log';
 import { QUEUE_NAMES, type Enqueue, type QueueName } from './queues';
 
@@ -98,6 +103,7 @@ export async function startBoss(options: StartBossOptions): Promise<BossHandle> 
   }
 
   await boss.schedule('message.sweep', MESSAGE_SWEEP_CRON, {});
+  await boss.schedule('messaging.check', MESSAGING_CHECK_CRON, {});
 
   const enqueue: Enqueue = async (queue, payload, jobOptions) => {
     await boss.send(queue, payload as object, {

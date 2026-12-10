@@ -104,13 +104,14 @@ Planned with the Reports issue; nothing of it exists yet. Reports will use a per
 
 ## Screens (console child issue)
 
-None of these screens exists. The Live Board is the one with a head start: its
-data layer is built and tested (`readLiveBoard` in
+The console screens exist behind sign-in and the role gate: `/sign-in`,
+`/console/live-board`, `/console/reports`, `/console/settings`,
+`/console/travellers`, and the public enrolment form at `/enrol/[token]`. The
+Live Board's data comes from `readLiveBoard` in
 `src/server/db/repo/live-board.ts`, and the staleness and health rules in
-`src/server/domain/live-board.ts`, which hold the 15-second refresh and the
-60-second staleness window), but it has no HTTP surface on purpose. The board
-lists where Travellers are driving and the numbers that reach them, so it waits
-for Better Auth and the role model rather than being served first.
+`src/server/domain/live-board.ts` hold the 15-second refresh and the 60-second
+staleness window. The table below is the role map; anything in it not built yet
+is listed in `docs/BUILD-PLAN-CONSOLE.md`.
 
 | Screen | Roles | Purpose |
 |---|---|---|

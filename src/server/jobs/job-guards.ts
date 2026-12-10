@@ -1,4 +1,5 @@
 import { findById as findCheckInById } from '../db/repo/check-in';
+import { findOpenIncident } from '../db/repo/incident';
 import { findJourneyParties, type JourneyParties } from '../db/repo/journey';
 import type { CheckIn, CheckInState } from '../db/schema';
 import type { Deps } from '../deps';
@@ -15,12 +16,15 @@ import type { QueueName } from './queues';
  *
  * Safety invariant 1: a row that does not exist, or a Journey missing its
  * Company or people, is a bug, so it throws and the failure is on the record.
+ *
+ * An open Incident pauses every timer for its Journey (`docs/adr/0015`). Both
+ * guards below are the only entry to those jobs, so the pause lives here once.
  */
 
 /**
  * The Check-in a job acts on and its Journey's people, or `undefined` when
- * nothing is owed: the Check-in is no longer in `awaiting`, or the Journey is no
- * longer underway.
+ * nothing is owed: the Check-in is no longer in `awaiting`, the Journey is no
+ * longer underway, or an Incident has paused it.
  */
 export async function loadCheckInForJob(
   deps: Deps,
@@ -51,10 +55,15 @@ export async function loadCheckInForJob(
     return undefined;
   }
 
+  if (await findOpenIncident(deps.db, current.journeyId)) {
+    log.debug(`${job}: paused by an open Incident`);
+    return undefined;
+  }
+
   return { current, parties };
 }
 
-/** A Journey's people while it is underway, or `undefined` when it is not. */
+/** A Journey's people while it is underway and not paused by an Incident, or `undefined` when it is not. */
 export async function loadUnderwayJourney(
   deps: Deps,
   job: QueueName,
@@ -68,6 +77,11 @@ export async function loadUnderwayJourney(
 
   if (parties.journey.state !== 'underway') {
     log.debug(`${job}: the Journey is no longer underway`, { state: parties.journey.state });
+    return undefined;
+  }
+
+  if (await findOpenIncident(deps.db, journeyId)) {
+    log.debug(`${job}: paused by an open Incident`);
     return undefined;
   }
 

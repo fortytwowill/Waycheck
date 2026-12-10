@@ -19,6 +19,8 @@ import {
 import { undeliveredAlertEmail } from '../../domain/messages';
 import { QUEUE_PAYLOADS } from '../queues';
 import { addMinutes } from '../../clock';
+import { listAdminEmails } from '../../db/repo/console-member';
+import { sendToAll } from '../../mail/send-to-all';
 
 /**
  * Was the alert actually received? `SPEC.md` Reliability 1 and 2.
@@ -57,27 +59,19 @@ async function raiseUndeliveredAlert(deps: Deps, row: MessageLog): Promise<void>
     attempts: row.attempts,
   });
 
-  if (!deps.config.operatorEmail) {
-    deps.log.error('the Undelivered Alert was not emailed: OPERATOR_EMAIL is not set', {
+  // The Admins of the Company, and the operator. Each address is its own
+  // delivery, so an operator who is also an Admin is emailed once.
+  const admins = await listAdminEmails(deps.db, row.companyId);
+  const operator = deps.config.operatorEmail?.toLowerCase();
+  const recipients = [...new Set(operator ? [...admins, operator] : admins)];
+  if (recipients.length === 0) {
+    deps.log.error('the Undelivered Alert was not emailed: no Admin and no OPERATOR_EMAIL to send it to', {
       messageId: row.id,
     });
     return;
   }
 
-  try {
-    await deps.mailer.send({
-      to: deps.config.operatorEmail,
-      subject: email.subject,
-      text: email.text,
-    });
-  } catch (error: unknown) {
-    // Not rethrown. A retry of this job would re-send the email, and the
-    // failure is already recorded above by the line that matters.
-    deps.log.error('the Undelivered Alert email failed to send', {
-      messageId: row.id,
-      error,
-    });
-  }
+  await sendToAll(deps, recipients, email, 'the Undelivered Alert', { messageId: row.id });
 }
 
 /**

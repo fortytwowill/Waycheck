@@ -210,6 +210,18 @@ export async function findById(exec: Executor, messageId: string): Promise<Messa
   return row;
 }
 
+/** The Company a provider's message or call belongs to, for checking a Twilio request about it. */
+export async function findCompanyIdByProviderSid(
+  exec: Executor,
+  providerSid: string,
+): Promise<string | undefined> {
+  const [row] = await exec
+    .select({ companyId: messageLog.companyId })
+    .from(messageLog)
+    .where(eq(messageLog.providerSid, providerSid));
+  return row?.companyId;
+}
+
 /**
  * Marks a sent alert unconfirmed. `SPEC.md` Reliability 1: no receipt within the
  * delivery wait makes it unconfirmed, which is the same state an `undelivered`

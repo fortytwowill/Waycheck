@@ -7,6 +7,7 @@ import { handleInbound } from '@/server/inbound/handle-inbound';
 import { startBoss, type BossHandle, type HandlerRegistry } from '@/server/jobs/boss';
 import { createRegistry } from '@/server/jobs/registry';
 import { QUEUE_NAMES, type QueueName } from '@/server/jobs/queues';
+import { MS_PER_HOUR } from '@/server/clock';
 
 import {
   createHarness,
@@ -16,6 +17,7 @@ import {
   type Fixture,
   type Harness,
 } from '../integration/support/harness';
+import { sunFetch } from '../integration/support/declare';
 
 /**
  * card:
@@ -67,7 +69,12 @@ beforeEach(async () => {
   await harness.db.execute(sql`truncate table pgboss.job`);
 
   const deps: Deps = { ...harness.deps, enqueue: boss.enqueue };
-  registry = createRegistry(deps);
+  // Daylight covers the whole drive, so no Approval is needed before START.
+  const window = {
+    sunrise: new Date(DEPARTURE.getTime() - 6 * MS_PER_HOUR),
+    sunset: new Date(DEPARTURE.getTime() + 12 * MS_PER_HOUR),
+  };
+  registry = createRegistry(deps, sunFetch(window));
 });
 
 afterEach(async () => {
@@ -116,7 +123,15 @@ async function checkIns(): Promise<readonly CheckIn[]> {
 describe('a whole Journey, through pg-boss and the real handlers', () => {
   it('runs from JOURNEY to ARRIVED, telling the Monitor once about the one missed Check-in', async () => {
     // 1. The declaration: twelve questions, twelve answers, one summary.
-    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', '17:30', '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
+    for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30']) {
+      harness.clock.advanceSeconds(30);
+      await text(body);
+      await deliver();
+    }
+    // The worker's routes.offer job looks up the Routes and asks the question; the Traveller takes Route 1, arriving 17:30.
+    expect(await step('routes.offer')).toBe(1);
+    await deliver();
+    for (const body of ['1', '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
       harness.clock.advanceSeconds(30);
       await text(body);
       await deliver();
@@ -125,6 +140,10 @@ describe('a whole Journey, through pg-boss and the real handlers', () => {
     const [declared] = await harness.db.select().from(journey);
     expect(declared?.state).toBe('ready');
     expect(declared?.handsFree).toBe(true);
+
+    // The worker's sources.check job asks the sun lookup and stores the answers before START.
+    expect(await step('sources.check')).toBe(1);
+    await deliver();
 
     // 2. START, at the declared departure time.
     harness.clock.set(DEPARTURE);

@@ -7,9 +7,8 @@
  *
  * Email carries the Undelivered Alert: the message that exists because an SMS
  * did not arrive, so it must not depend on anything the SMS path depends on.
- * Degraded Mode still announces itself by SMS through
- * `src/server/watchdog/send-direct.ts`; the outage notices move here when an
- * Admin has an identity to send to.
+ * Degraded Mode texts the Travellers and Monitors through
+ * `src/server/watchdog/send-direct.ts`. It emails the Admins through the mailer.
  */
 
 export interface SendMailInput {

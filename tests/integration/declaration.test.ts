@@ -25,6 +25,7 @@ import {
   type Fixture,
   type Harness,
 } from './support/harness';
+import { offerRoutes } from './support/declare';
 
 /**
  * card:
@@ -105,9 +106,15 @@ async function declareFully(): Promise<void> {
   await text('Calgary');
   await text('Red Deer');
   await text('14:30');
-  await text('18:00');
+  await chooseRoute('2');
   await answerRiskQuestions();
   await text('YES');
+}
+
+/** Looks up the Routes as the worker does, then answers with the number of the one taken. */
+async function chooseRoute(answer: string) {
+  await offerRoutes(harness, (await soleJourney()).id);
+  return text(answer);
 }
 
 describe('the five questions', () => {
@@ -134,8 +141,8 @@ describe('the five questions', () => {
     await text('Red Deer');
     expect((await soleJourney()).declarationStep).toBe('departure');
     await text('14:30');
-    expect((await soleJourney()).declarationStep).toBe('arrival');
-    await text('18:00');
+    expect((await soleJourney()).declarationStep).toBe('route');
+    await chooseRoute('2');
     expect((await soleJourney()).declarationStep).toBe('hours_slept');
     await text('7');
     expect((await soleJourney()).declarationStep).toBe('physical_condition');
@@ -157,7 +164,7 @@ describe('the five questions', () => {
       declarationQuestion('start_point'),
       declarationQuestion('destination'),
       declarationQuestion('departure'),
-      declarationQuestion('arrival'),
+      expect.stringMatching(/^Waycheck: Routes to Red Deer\. /),
       declarationQuestion('hours_slept'),
       declarationQuestion('physical_condition'),
       declarationQuestion('mental_condition'),
@@ -258,7 +265,7 @@ describe('a complete declaration', () => {
     await text('Calgary');
     await text('Red Deer');
     await text('14:30');
-    await text('18:00');
+    await chooseRoute('2');
     await answerRiskQuestions(['3', '2', '1', '5', '3', 'UNSURE', 'UNSURE']);
     await text('YES');
 
@@ -285,7 +292,7 @@ describe('a complete declaration', () => {
     await text('Calgary');
     await text('Red Deer');
     await text('14:30');
-    await text('18:00');
+    await chooseRoute('2');
     await answerRiskQuestions(['7', '1', '1', '7 smoke from fires', '6 gravel section', 'NO', 'YES']);
     await text('YES');
 
@@ -305,7 +312,7 @@ describe('a complete declaration', () => {
     await text('Calgary');
     await text('Red Deer');
     await text('14:30');
-    await text('18:00');
+    await chooseRoute('2');
     await answerRiskQuestions(['7', '1', '1', '1']);
     // As if the Traveller had already answered phone coverage and was waiting on
     // the hands-free question, in the days before road and night were questions.
@@ -354,9 +361,9 @@ describe('a complete declaration', () => {
   it('arms the idle timer while declaring and the not-started timer once ready', async () => {
     await declareFully();
 
-    // One per declaring inbound: the JOURNEY text and the eleven answers before
-    // the last. The hands-free answer leaves `declaring`, so it arms the other.
-    expect(queued('declaration.expire')).toHaveLength(12);
+    // One per declaring inbound text, and one more from the Route job. The hands-free
+    // answer leaves `declaring`, so it arms the other.
+    expect(queued('declaration.expire')).toHaveLength(13);
 
     const readyExpiry = harness.enqueued.filter((job) => job.queue === 'ready.expire');
     expect(readyExpiry).toHaveLength(1);
@@ -374,7 +381,7 @@ describe('the hands-free question', () => {
     await text('Calgary');
     await text('Red Deer');
     await text('14:30');
-    await text('18:00');
+    await chooseRoute('2');
     await answerRiskQuestions();
 
     const result = await text('NO');

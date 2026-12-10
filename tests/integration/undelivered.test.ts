@@ -9,6 +9,9 @@ import {
   journey,
   messageLog,
   person,
+  authMember,
+  authOrganization,
+  authUser,
   type Journey,
   type MessageLog,
 } from '@/server/db/schema';
@@ -481,7 +484,7 @@ describe('an unconfirmed alert', () => {
     const errors = harness.logs.filter((line) => line.level === 'error').map((line) => line.msg);
     expect(errors).toContain('UNDELIVERED ALERT: a safety alert reached nobody');
     expect(errors).toContain(
-      'the Undelivered Alert was not emailed: OPERATOR_EMAIL is not set',
+      'the Undelivered Alert was not emailed: no Admin and no OPERATOR_EMAIL to send it to',
     );
   });
 
@@ -513,5 +516,78 @@ describe('an unconfirmed alert', () => {
     await expect(
       runMessageConfirm(harness.deps, { messageId: '00000000-0000-4000-8000-000000000000' }),
     ).rejects.toThrow(/does not exist/);
+  });
+});
+
+describe('the Undelivered Alert reaches every Admin', () => {
+  /** Seeds the Console members the alert is emailed to. Each member is one row of auth_member. */
+  async function seedMembers(
+    members: readonly { readonly email: string; readonly role: string; readonly organizationId: string }[],
+  ): Promise<void> {
+    await harness.db.insert(authOrganization).values([
+      { id: fixture.company.id, name: 'Test Co', slug: 'test-co', createdAt: NOW },
+      { id: 'other-co', name: 'Other Co', slug: 'other-co', createdAt: NOW },
+    ]);
+    for (const [index, member] of members.entries()) {
+      const userId = `auth-member-${String(index)}`;
+      await harness.db.insert(authUser).values({
+        id: userId,
+        name: member.email,
+        email: member.email,
+        emailVerified: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await harness.db.insert(authMember).values({
+        id: `member-${String(index)}`,
+        organizationId: member.organizationId,
+        userId,
+        role: member.role,
+        createdAt: NOW,
+      });
+    }
+  }
+
+  /** The alert through every rung, the send then the confirmation, each left unconfirmed. */
+  async function escalateToUndelivered(): Promise<void> {
+    await queueAlert();
+    for (const index of [0, 1, 2]) {
+      const row = (await rows())[index];
+      if (!row) throw new Error(`no row at rung ${String(index)}`);
+      await runMessageSend(harness.deps, { messageId: row.id });
+      harness.clock.advanceMinutes(harness.config.deliveryWaitMin);
+      await runMessageConfirm(harness.deps, { messageId: row.id });
+    }
+  }
+
+  // protects: each Admin of the Company gets the Undelivered Alert once, and the operator gets it once
+  // fails_when: an Admin is left out, the Monitor is emailed, or another Company's Admin is emailed
+  // no_claim: does not prove the email leaves the host (LogMailer records it)
+  it('emails the Company Admins and the operator once each, and nobody else', async () => {
+    await seedMembers([
+      { email: 'a@example.com', role: 'admin', organizationId: fixture.company.id },
+      { email: 'b@example.com', role: 'admin', organizationId: fixture.company.id },
+      { email: 'monitor@example.com', role: 'monitor', organizationId: fixture.company.id },
+      { email: 'other@example.com', role: 'admin', organizationId: 'other-co' },
+    ]);
+
+    await escalateToUndelivered();
+
+    expect(harness.mailer.sent.map((m) => m.to).sort()).toEqual([
+      'a@example.com',
+      'b@example.com',
+      OPERATOR,
+    ]);
+  });
+
+  // protects: an operator who is also an Admin is emailed once, not twice
+  // fails_when: the same address gets two copies of the alert
+  // no_claim: does not cover address case beyond lower-casing at the query
+  it('emails an address that is both an Admin and the operator once', async () => {
+    await seedMembers([{ email: OPERATOR, role: 'admin', organizationId: fixture.company.id }]);
+
+    await escalateToUndelivered();
+
+    expect(harness.mailer.sent.map((m) => m.to)).toEqual([OPERATOR]);
   });
 });

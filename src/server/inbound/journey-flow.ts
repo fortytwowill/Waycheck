@@ -1,3 +1,6 @@
+import { findOpenIncident } from '../db/repo/incident';
+import { answerIncidentType, reportIncident, resolveIncidentOnArrival } from './incident-flow';
+import { departureGate } from './departure-gate';
 import {
   createScheduled,
   findAwaitingReply,
@@ -6,6 +9,7 @@ import {
 } from '../db/repo/check-in';
 import { withdrawPendingApproval } from '../approval-flow';
 import { transitionJourney } from '../db/repo/journey';
+import { findMessagingHealth } from '../db/repo/messaging-health';
 import { findPersonById } from '../db/repo/person';
 import { findOpenOutage } from '../db/repo/watchdog';
 import type { Journey, Person } from '../db/schema';
@@ -61,15 +65,10 @@ function declaredOrThrow(row: Journey): Declared {
 }
 
 /**
- * `START`: the moment someone begins watching. Sets `started_at`, creates the
- * Check-in schedule, arms every timer and confirms to the Traveller who their
- * Monitor is.
- *
- * A late `START` keeps the declared duration (docs/BACKEND.md "Check-in
- * schedule"), so the schedule is measured from now rather than from the
- * declared departure.
+ * The checks START must pass before the watch begins. Each refusal tells the
+ * Traveller why and leaves the Journey `ready`, so START works once it clears.
  */
-async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
+async function startGatesOpen(ctx: FlowContext, active: Journey): Promise<boolean> {
   // Fail closed (docs/adr/0006 and SPEC.md Reliability 8). While an outage is
   // open the timers are not firing, so a Journey that started would be watched
   // by nobody while the Traveller believed otherwise. The Journey stays `ready`,
@@ -81,8 +80,35 @@ async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
       journeyId: active.id,
       outageId: outage.id,
     });
-    return;
+    return false;
   }
+
+  // Same rule for a Company whose messaging check is failing: its texts would not
+  // reach anyone, so a Journey started now would be watched by nobody.
+  const health = await findMessagingHealth(ctx.exec, ctx.company.id);
+  if (health && !health.ok) {
+    await reply(ctx, 'start_refused_degraded', startRefusedDegraded(), active.id);
+    ctx.deps.log.warn("START refused: the Company's messaging health check is failing", {
+      journeyId: active.id,
+      detail: health.detail,
+    });
+    return false;
+  }
+
+  return departureGate(ctx, active, declaredOrThrow(active));
+}
+
+/**
+ * `START`: the moment someone begins watching. Sets `started_at`, creates the
+ * Check-in schedule, arms every timer and confirms to the Traveller who their
+ * Monitor is.
+ *
+ * A late `START` keeps the declared duration (docs/BACKEND.md "Check-in
+ * schedule"), so the schedule is measured from now rather than from the
+ * declared departure.
+ */
+async function startJourney(ctx: FlowContext, active: Journey): Promise<void> {
+  if (!(await startGatesOpen(ctx, active))) return;
 
   const declared = declaredOrThrow(active);
   const arrival = effectiveArrival(ctx.now, declared.plannedDeparture, declared.expectedArrival);
@@ -176,6 +202,7 @@ async function markArrived(ctx: FlowContext, active: Journey): Promise<void> {
     ctx.now,
   );
 
+  await resolveIncidentOnArrival(ctx.exec, active.id, ctx.now);
   await reply(ctx, 'arrival_thanks', arrivalThanks({ destination }), arrived.id);
   await withdrawPendingApproval(ctx.exec, active.id, ctx.now);
   await queueText(
@@ -290,6 +317,14 @@ export async function routeJourneyText(
     });
     return;
   }
+
+  if (replyClass === 'INCIDENT') {
+    await reportIncident(ctx, active);
+    return;
+  }
+  // A Traveller answering the Incident's kind; any other text falls through.
+  const open = await findOpenIncident(ctx.exec, active.id);
+  if (open && (await answerIncidentType(ctx, active, open))) return;
 
   switch (replyClass) {
     case 'OK':

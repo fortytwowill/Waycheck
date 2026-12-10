@@ -1,5 +1,6 @@
 import type { Deps } from '../deps';
 import { withSpan } from '../tracing';
+import type { FetchLike } from '../sources/http';
 import type { HandlerRegistry } from './boss';
 import { runApprovalTimeout } from './handlers/approval-timeout';
 import { runArrivalAlert } from './handlers/arrival-alert';
@@ -11,7 +12,9 @@ import { runDeclarationExpire } from './handlers/declaration-expire';
 import { runMessageConfirm } from './handlers/message-confirm';
 import { runMessageSend } from './handlers/message-send';
 import { runMessageSweep } from './handlers/message-sweep';
+import { runMessagingCheck } from './handlers/messaging-check';
 import { runReadyExpire } from './handlers/ready-expire';
+import { runRoutesOffer } from './handlers/routes-offer';
 import { runSourceCheck } from './handlers/source-check';
 
 /**
@@ -21,7 +24,7 @@ import { runSourceCheck } from './handlers/source-check';
  * `queues.ts` with no handler here fails `bun run typecheck` rather than waiting
  * silently in the database for a worker that never listens to it.
  */
-export function createRegistry(deps: Deps): HandlerRegistry {
+export function createRegistry(deps: Deps, fetchImpl: FetchLike = fetch): HandlerRegistry {
   // One span per job run: when tracing is on, a slow or failing handler shows
   // up as exactly the queue that owns it.
   return {
@@ -45,6 +48,10 @@ export function createRegistry(deps: Deps): HandlerRegistry {
     'approval.timeout': (payload) =>
       withSpan('job approval.timeout', () => runApprovalTimeout(deps, payload)),
     'sources.check': (payload) =>
-      withSpan('job sources.check', () => runSourceCheck(deps, payload)),
+      withSpan('job sources.check', () => runSourceCheck(deps, payload, fetchImpl)),
+    'routes.offer': (payload) =>
+      withSpan('job routes.offer', () => runRoutesOffer(deps, payload, fetchImpl)),
+    'messaging.check': (payload) =>
+      withSpan('job messaging.check', () => runMessagingCheck(deps, payload)),
   };
 }

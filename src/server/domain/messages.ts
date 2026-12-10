@@ -1,8 +1,10 @@
-import { APPROVAL_REASON_SMS_MAX_CHARS, ENROLMENT_LINK_TTL_DAYS, MAX_JOURNEY_HOURS } from '../config';
+import { APPROVAL_REASON_SMS_MAX_CHARS, ENROLMENT_LINK_TTL_DAYS, MAX_JOURNEY_HOURS, RISK_SCORE_THRESHOLD_DEFAULT } from '../config';
 import type { CloseReason, DenialCause, FallbackLadder, PersonRole } from '../db/schema';
 import type { DeclarationStep } from './declaration';
+import type { ApprovalReason, DaylightWindow } from './departure-approval';
 import { ROLE_NAME, withArticle } from './enrolment';
-import { formatWallTime, type TimeErrorCode } from './parse-time';
+import { formatDuration, formatWallTime, type TimeErrorCode } from './parse-time';
+import type { RouteOption } from './route';
 
 /**
  * Every string Waycheck sends. CLAUDE.md forbids copy inlined in a handler:
@@ -24,14 +26,14 @@ export type HintReason =
   | 'not_one_to_seven'
   | 'not_one_to_six'
   | 'other_needs_words'
-  | 'not_yes_no_unsure';
+  | 'not_yes_no_unsure'
+  | 'not_a_route';
 
 const QUESTIONS: Readonly<Record<DeclarationStep, string>> = {
   start_point: 'Where are you starting from?',
   destination: 'Where are you going?',
   departure: 'What time are you leaving today? For example 14:30 or 3pm.',
-  arrival:
-    'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
+  route: 'Reply with the number of the Route you will take.',
   hours_slept: 'How many hours did you sleep last night? Reply with a number, for example 7.',
   physical_condition:
     'How do you feel physically? Reply with a number. 1 well rested, 2 tired, 3 unwell.',
@@ -123,6 +125,36 @@ export function declarationBlocked(reason: BlockReason): string {
   return reasons[reason];
 }
 
+export interface RouteQuestionInput {
+  readonly destination: string;
+  readonly departure: Date;
+  readonly routes: readonly RouteOption[];
+  readonly zone: string;
+}
+
+/** The numbered Routes, each with its driving time, its time with breaks and its arrival. */
+export function routeQuestion(input: RouteQuestionInput): string {
+  const lines = input.routes.map((route, index) => {
+    const driving = formatDuration(Math.round(route.durationSec / 60));
+    const estimated = formatDuration(Math.round(route.estimatedDurationSec / 60));
+    const arrival = new Date(input.departure.getTime() + route.estimatedDurationSec * 1000);
+    return `${String(index + 1)}: ${route.description}, ${driving} driving, about ${estimated} with breaks, arriving ${formatWallTime(arrival, input.zone)}.`;
+  });
+  return `Waycheck: Routes to ${input.destination}. ${lines.join(' ')} Reply with one number.`;
+}
+
+export function routesPending(): string {
+  return 'Waycheck: still looking up your Routes. The list is on its way.';
+}
+
+/** A drive that cannot be declared because no Route fits in one day. */
+export function routesTooLong(input: { readonly destination: string }): string {
+  return (
+    `Waycheck: the drive to ${input.destination} does not fit in one day, so this Journey cannot be declared. ` +
+    'A longer trip is one Journey per day.'
+  );
+}
+
 export function idleHelp(): string {
   return 'Text JOURNEY to declare a Journey.';
 }
@@ -134,8 +166,9 @@ export function idleHelp(): string {
  *
  * `arrived` is absent on purpose. An arrival is a success and gets its own
  * thanks message, not a closing notice.
+ * `approval_denied` is texted by `departureDenied`, which names the reasons.
  */
-export type ClosedReason = Exclude<CloseReason, 'arrived'>;
+export type ClosedReason = Exclude<CloseReason, 'arrived' | 'approval_denied'>;
 
 export function journeyClosed(reason: ClosedReason): string {
   const bodies: Readonly<Record<ClosedReason, string>> = {
@@ -153,6 +186,9 @@ export function journeyClosed(reason: ClosedReason): string {
       'Waycheck: your Journey is closed. Nobody is watching for you now. ' +
       'Text JOURNEY when you next set off.',
     no_hands_free: declarationBlocked('no_hands_free'),
+    no_routes:
+      'Waycheck: I could not get Routes from Google Maps, so this Journey cannot be declared. ' +
+      'Text JOURNEY to try again shortly.',
   };
   return bodies[reason];
 }
@@ -188,6 +224,46 @@ export function checkInReprompt(): string {
 /** An `OK` with nothing awaiting it. Wording fixed by docs/BACKEND.md:154. */
 export function checkInNoneDue(): string {
   return 'No Check-in is due right now.';
+}
+
+export interface MonitorAlertIncidentInput {
+  readonly travellerName: string;
+  readonly travellerPhone: string;
+  readonly startPoint: string;
+  readonly destination: string;
+}
+
+/** The Monitor's alert that an Incident was reported. The ladder in `SPEC.md` Reliability 2 applies to it. */
+export function monitorAlertIncident(input: MonitorAlertIncidentInput): string {
+  return (
+    `Waycheck ALERT: ${input.travellerName} reported an Incident on their Journey from ` +
+    `${input.startPoint} to ${input.destination}. Please call ${input.travellerPhone}.`
+  );
+}
+
+/** Asked straight after the Incident is opened: the Traveller picks its kind by number. */
+export function incidentTypeQuestion(input: { readonly monitorName: string }): string {
+  return (
+    `Waycheck: Incident reported. Your Monitor ${input.monitorName} has been told and will call you. ` +
+    'What happened? Reply with a number: 1 breakdown, 2 road closure, 3 accident, 4 weather change, 5 other.'
+  );
+}
+
+export function incidentTypeAck(input: { readonly label: string; readonly monitorName: string }): string {
+  return `Waycheck: noted, ${input.label}. ${input.monitorName} will call you.`;
+}
+
+export function incidentAlreadyOpen(input: { readonly monitorName: string }): string {
+  return `Waycheck: your Incident is already reported. ${input.monitorName} will call you.`;
+}
+
+/** Sent when the Monitor resumes the Journey. Names the next Check-in still ahead, or the arrival reply if none is left. */
+export function incidentResumed(input: { readonly nextCheckInAt: Date | undefined; readonly zone: string }): string {
+  const next =
+    input.nextCheckInAt === undefined
+      ? 'Reply ARRIVED when you arrive.'
+      : `Next Check-in at ${formatWallTime(input.nextCheckInAt, input.zone)}. Reply OK to it.`;
+  return `Waycheck: your Incident is closed and your Journey continues. ${next}`;
 }
 
 export function arrivalPrompt(input: { readonly destination: string }): string {
@@ -349,6 +425,70 @@ export function undeliveredAlertEmail(input: UndeliveredAlertInput): EmailBody {
 }
 
 /**
+ * The Degraded Mode email to every Admin. An Admin has an email address and no
+ * phone, so the platform's notices reach them as mail.
+ */
+export function degradedModeEmail(input: {
+  readonly since: Date;
+  readonly reasons: string;
+  readonly journeysUnderway: number;
+}): EmailBody {
+  return {
+    subject: 'Waycheck is in Degraded Mode: monitoring is interrupted',
+    text:
+      `Waycheck found itself unhealthy at ${input.since.toISOString()}.\n\n` +
+      `What it found: ${input.reasons}\n` +
+      `Journeys underway: ${String(input.journeysUnderway)}\n\n` +
+      'Travellers on the road and their Monitors have been texted. No Journey can start ' +
+      'until monitoring is restored. Check the worker process and the database.',
+  };
+}
+
+/** The recovery email to every Admin, `SPEC.md` Reliability 4. */
+export function monitoringRestoredEmail(input: {
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+}): EmailBody {
+  return {
+    subject: 'Waycheck monitoring is restored',
+    text:
+      'Monitoring is working again. ' +
+      `The interruption lasted from ${input.startedAt.toISOString()} to ${input.endedAt.toISOString()}. ` +
+      'Travellers and Monitors have been texted. Journeys can start again.',
+  };
+}
+
+/** To a company's Admins when its messaging check starts failing: Journeys cannot start. */
+export function messagingDownEmail(input: {
+  readonly companyName: string;
+  readonly detail: string;
+}): EmailBody {
+  return {
+    subject: `Waycheck messaging is down for ${input.companyName}`,
+    text:
+      'The test of the Twilio credentials and sending number failed.\n\n' +
+      `What it found: ${input.detail}\n\n` +
+      'Journeys cannot start while messaging is down, because nobody could be alerted. ' +
+      'Check the Twilio account and the Messaging credentials in Settings. ' +
+      'Waycheck tests again every hour and when credentials are saved.',
+  };
+}
+
+/** To a company's Admins when its messaging check passes again after failing. */
+export function messagingRestoredEmail(input: {
+  readonly companyName: string;
+  readonly since: Date;
+}): EmailBody {
+  return {
+    subject: `Waycheck messaging is working again for ${input.companyName}`,
+    text:
+      'The test of the Twilio credentials and sending number passed. ' +
+      `Messaging was down since ${input.since.toISOString()}. ` +
+      'Journeys can start again.',
+  };
+}
+
+/**
  * Why a START was refused. `SPEC.md` Reliability 8: a Journey nobody can be
  * alerted about is not safe, so the refusal is deliberate and says so.
  */
@@ -357,6 +497,14 @@ export function startRefusedDegraded(): string {
     'Waycheck: Journeys cannot start while messaging is down. ' +
     'Nobody could be alerted for you. Please try again shortly.'
   );
+}
+
+export function startRefusedApprovalPending(): string {
+  return 'Waycheck: your Journey is waiting for Approval. You will get a text with the answer. You cannot start until then.';
+}
+
+export function startRefusedChecksPending(): string {
+  return 'Waycheck: still checking sunrise and sunset for your Journey. Text START again in a minute.';
 }
 
 /** Tells the Monitor their Traveller closed the Journey themselves. */
@@ -466,6 +614,77 @@ export function monitorAlertExtensionDenied(input: {
     case 'no_approver':
       return `Waycheck ALERT: ${input.travellerName}'s extension to ${time} needs Approval, but no Approver is set up, so it is not approved. ${call}`;
   }
+}
+
+/** Why a Journey needs Approval before START, with the facts each reason's wording names. */
+export interface ApprovalReasonsInput {
+  readonly reasons: readonly ApprovalReason[];
+  readonly riskScore: number | null;
+  readonly window: DaylightWindow | null;
+  readonly zone: string;
+}
+
+function reasonPhrase(reason: ApprovalReason, input: ApprovalReasonsInput): string {
+  switch (reason) {
+    case 'risk_score':
+      return `the Risk Score is ${input.riskScore ?? 'unknown'}, above the threshold of ${RISK_SCORE_THRESHOLD_DEFAULT}`;
+    case 'phone_coverage':
+      return 'phone coverage is not full';
+    case 'daylight_outside':
+      return input.window
+        ? `part of it is outside the Daylight Window (sunrise ${formatWallTime(input.window.sunrise, input.zone)}, sunset ${formatWallTime(input.window.sunset, input.zone)})`
+        : 'part of it is outside the Daylight Window';
+    case 'daylight_unknown':
+      return 'sunrise and sunset could not be confirmed';
+  }
+}
+
+function reasonPhrases(input: ApprovalReasonsInput): string {
+  return input.reasons.map((reason) => reasonPhrase(reason, input)).join('; ');
+}
+
+export function departureApprovalRequest(
+  input: ApprovalReasonsInput & {
+    readonly travellerName: string;
+    readonly startPoint: string;
+    readonly destination: string;
+    readonly departure: Date;
+    readonly arrival: Date;
+  },
+): string {
+  return (
+    `Waycheck APPROVAL: ${input.travellerName} wants to drive ${input.startPoint} to ${input.destination}, ` +
+    `leaving ${formatWallTime(input.departure, input.zone)}, arriving ${formatWallTime(input.arrival, input.zone)}. ` +
+    `Approval is needed because ${reasonPhrases(input)}. Reply YES to approve or NO to deny.`
+  );
+}
+
+export function departureApprovalRequested(input: ApprovalReasonsInput & { readonly approverName: string }): string {
+  return (
+    `Waycheck: your Journey needs Approval before you can start, because ${reasonPhrases(input)}. ` +
+    `${input.approverName} has been asked. You will get a text with the answer.`
+  );
+}
+
+export function departureApproved(input: { readonly approverName: string; readonly destination: string }): string {
+  return `Waycheck: ${input.approverName} approved your Journey to ${input.destination}. Text START when you set off.`;
+}
+
+export function departureDenied(input: ApprovalReasonsInput): string {
+  return (
+    `Waycheck: your Journey needed Approval because ${reasonPhrases(input)}, and it was not approved, ` +
+    'so it is cancelled. Text JOURNEY to declare again, or call your Monitor.'
+  );
+}
+
+export function departureApprovalAnswerAck(input: { readonly approved: boolean; readonly travellerName: string }): string {
+  return input.approved
+    ? `Waycheck: thanks, ${input.travellerName}'s Journey is approved. They have been told.`
+    : `Waycheck: noted, ${input.travellerName}'s Journey is not approved. They have been told it is cancelled.`;
+}
+
+export function departureApprovalReprompt(input: { readonly travellerName: string }): string {
+  return `Waycheck: reply YES to approve ${input.travellerName}'s Journey, or NO to deny it.`;
 }
 
 export function enrolmentInvitationText(input: {

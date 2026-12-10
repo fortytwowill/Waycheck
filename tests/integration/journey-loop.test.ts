@@ -24,6 +24,7 @@ import {
   type Fixture,
   type Harness,
 } from './support/harness';
+import { checkSourcesInDaylight, offerRoutes } from './support/declare';
 
 /**
  * card:
@@ -102,9 +103,14 @@ function queued(queue: string) {
  * Declares a Journey over SMS and leaves it `ready`. The declaration itself is
  * covered by declaration.test.ts; here it is the fixture.
  */
-async function declareReady(arrivalWallTime = '17:30'): Promise<Journey> {
+async function declareReady(route = '1'): Promise<Journey> {
   harness.clock.set(START);
-  for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30', arrivalWallTime, '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
+  for (const body of ['JOURNEY', 'Calgary', 'Red Deer', '14:30']) {
+    harness.clock.advanceSeconds(1);
+    await text(body);
+  }
+  await offerRoutes(harness, (await soleJourney()).id);
+  for (const body of [route, '7', '1', '1', '1', '1', 'NO', 'YES', 'YES']) {
     harness.clock.advanceSeconds(1);
     await text(body);
   }
@@ -114,8 +120,9 @@ async function declareReady(arrivalWallTime = '17:30'): Promise<Journey> {
 }
 
 /** A Journey underway, started at its declared departure time. */
-async function startJourney(arrivalWallTime = '17:30'): Promise<Journey> {
-  await declareReady(arrivalWallTime);
+async function startJourney(route = '1'): Promise<Journey> {
+  const ready = await declareReady(route);
+  await checkSourcesInDaylight(harness, ready.id);
   harness.clock.set(DEPARTURE);
   await text('START');
   return soleJourney();
@@ -181,8 +188,8 @@ describe('START', () => {
   });
 
   it('schedules one Check-in at the midpoint of a 90-minute Journey', async () => {
-    // 14:30 to 16:00 in Edmonton.
-    await startJourney('16:00');
+    // Route 3 runs from 14:30 to 16:00 in Edmonton.
+    await startJourney('3');
 
     const rows = await checkIns();
     expect(rows).toHaveLength(1);

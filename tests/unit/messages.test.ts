@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   contactWelcomeText,
+  incidentResumed,
+  incidentTypeQuestion,
+  monitorAlertIncident,
   enrolmentInvitationText,
   travellerWelcomeEmail,
   travellerWelcomeText,
@@ -16,12 +19,17 @@ import {
   declarationBlocked,
   declarationHint,
   declarationQuestion,
+  routeQuestion,
+  routesPending,
+  routesTooLong,
   declarationSummary,
   idleHelp,
   journeyClosed,
   monitorAlertMissedCheckIn,
   monitorAlertNotArrived,
   startConfirmation,
+  degradedModeEmail,
+  monitoringRestoredEmail,
 } from '@/server/domain/messages';
 
 /**
@@ -132,9 +140,7 @@ describe('declaration copy', () => {
     expect(declarationQuestion('departure')).toBe(
       'What time are you leaving today? For example 14:30 or 3pm.',
     );
-    expect(declarationQuestion('arrival')).toBe(
-      'What time do you expect to arrive? For example 18:00 or 6pm. It has to be later today.',
-    );
+    expect(declarationQuestion('route')).toBe('Reply with the number of the Route you will take.');
     expect(declarationQuestion('weather')).toBe(
       'How is the weather along your route, at its worst? Check the forecast if you can. Reply with a number: 1 clear, 2 rain, 3 snow, 4 fog or smoke, 5 ice or freezing rain, 6 strong wind, 7 other (reply 7 and a few words).',
     );
@@ -155,12 +161,12 @@ describe('declaration copy', () => {
     expect(hint.length).toBeLessThanOrEqual(320);
   });
 
-  it('hints at the same-day rule when an arrival lands before departure', () => {
-    expect(declarationHint('arrival', 'before_departure')).toContain('after you leave');
+  it('hints at the same-day rule when a time lands before departure', () => {
+    expect(declarationHint('departure', 'before_departure')).toContain('after you leave');
   });
 
   it('hints at the journey length limit', () => {
-    expect(declarationHint('arrival', 'too_long')).toContain('14 hours');
+    expect(declarationHint('departure', 'too_long')).toContain('14 hours');
   });
 
   it('summarises every declared value so the Traveller can check it', () => {
@@ -261,7 +267,7 @@ describe('Canadian English', () => {
       idleHelp(),
       declarationBlocked('no_hands_free'),
       declarationQuestion('hands_free'),
-      declarationHint('arrival', 'too_long'),
+      declarationHint('departure', 'too_long'),
       arrivalPrompt({ destination: 'Red Deer' }),
       arrivalThanks({ destination: 'Red Deer' }),
       checkInReprompt(),
@@ -350,5 +356,101 @@ describe('enrolment copy', () => {
     const input = { travellerName: 'Riley', companyName: 'Test Co', smsNumber: '+14035550100' };
     expect(travellerWelcomeText(input)).toContain('JOURNEY to +14035550100');
     expect(travellerWelcomeEmail(input).text).toContain('CANCEL');
+  });
+});
+
+describe('the platform notices emailed to Admins', () => {
+  // protects: Degraded Mode names when it began, what it found and how many Journeys were underway, so an Admin can act without the logs
+  // fails_when: the subject does not say monitoring is interrupted, or the start time or reasons are missing
+  // no_claim: does not check the wording beyond these facts
+  it('states the interruption, its start time, the reasons and the Journeys underway', () => {
+    const email = degradedModeEmail({
+      since: new Date('2026-07-15T16:00:00.000Z'),
+      reasons: 'worker_heartbeat_stale',
+      journeysUnderway: 2,
+    });
+
+    expect(email.subject).toBe('Waycheck is in Degraded Mode: monitoring is interrupted');
+    expect(email.text).toContain('2026-07-15T16:00:00.000Z');
+    expect(email.text).toContain('What it found: worker_heartbeat_stale');
+    expect(email.text).toContain('Journeys underway: 2');
+  });
+
+  // protects: the recovery email names the start and end of the interruption, so the Admin knows its length
+  // fails_when: either instant is missing, or the subject does not say monitoring is restored
+  // no_claim: does not cover who receives it
+  it('states the start and end of the interruption on recovery', () => {
+    const email = monitoringRestoredEmail({
+      startedAt: new Date('2026-07-15T16:00:00.000Z'),
+      endedAt: new Date('2026-07-15T16:05:00.000Z'),
+    });
+
+    expect(email.subject).toBe('Waycheck monitoring is restored');
+    expect(email.text).toContain('from 2026-07-15T16:00:00.000Z to 2026-07-15T16:05:00.000Z');
+  });
+});
+
+describe('the Route list and the texts around it', () => {
+  const routes = [
+    { description: 'Test Route A', durationSec: 9240, distanceKm: 255, estimatedDurationSec: 10800, polyline: null },
+    { description: 'Test Route B', durationSec: 10800, distanceKm: 300, estimatedDurationSec: 12600, polyline: null },
+  ];
+
+  it('lists each Route with its driving time, its time with breaks and its arrival', () => {
+    const body = routeQuestion({
+      destination: 'Red Deer',
+      departure: new Date('2026-07-15T20:30:00.000Z'),
+      routes,
+      zone: 'America/Edmonton',
+    });
+    expect(body).toBe(
+      'Waycheck: Routes to Red Deer. ' +
+        '1: Test Route A, 2 h 34 min driving, about 3 h with breaks, arriving 17:30. ' +
+        '2: Test Route B, 3 h driving, about 3 h 30 min with breaks, arriving 18:00. ' +
+        'Reply with one number.',
+    );
+  });
+
+  it('says the list is on its way while the Routes are still being looked up', () => {
+    expect(routesPending()).toBe('Waycheck: still looking up your Routes. The list is on its way.');
+  });
+
+  it('says a drive does not fit in one day, and that a longer trip is one Journey per day', () => {
+    expect(routesTooLong({ destination: 'Banff' })).toContain('does not fit in one day');
+    expect(routesTooLong({ destination: 'Banff' })).toContain('one Journey per day');
+  });
+
+  it('tells the Traveller how to try again when no Routes could be had', () => {
+    expect(journeyClosed('no_routes')).toContain('Text JOURNEY to try again shortly.');
+  });
+});
+
+describe('the Incident texts', () => {
+  // protects: the Monitor's alert and the Traveller's replies name the people and places a Monitor needs
+  // fails_when: the alert drops the Traveller's number, the Journey places, or the type question lists fewer kinds
+  // no_claim: does not cover who is sent these texts (incident.test.ts)
+  it('alerts the Monitor with the Traveller, the Journey and the number to call', () => {
+    const body = monitorAlertIncident({
+      travellerName: 'Taylor Traveller',
+      travellerPhone: '+14035550101',
+      startPoint: 'Calgary',
+      destination: 'Red Deer',
+    });
+    expect(body).toBe(
+      'Waycheck ALERT: Taylor Traveller reported an Incident on their Journey from Calgary to Red Deer. Please call +14035550101.',
+    );
+  });
+
+  it('asks for the kind of Incident by number, with all five kinds listed', () => {
+    const body = incidentTypeQuestion({ monitorName: 'Morgan Monitor' });
+    expect(body).toContain('Morgan Monitor has been told and will call you.');
+    expect(body).toContain('1 breakdown, 2 road closure, 3 accident, 4 weather change, 5 other.');
+  });
+
+  it('tells the Traveller the next Check-in when the Journey resumes, or to reply ARRIVED when none is left', () => {
+    const zone = 'America/Edmonton';
+    const next = new Date('2026-07-15T18:30:00.000Z');
+    expect(incidentResumed({ nextCheckInAt: next, zone })).toContain('Next Check-in at 12:30. Reply OK to it.');
+    expect(incidentResumed({ nextCheckInAt: undefined, zone })).toContain('Reply ARRIVED when you arrive.');
   });
 });

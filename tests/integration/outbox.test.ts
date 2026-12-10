@@ -103,6 +103,7 @@ describe('sending a queued message', () => {
     expect(harness.gateway.sent[0]).toMatchObject({
       to: fixture.traveller.phone,
       from: fixture.company.smsNumber,
+      companyId: fixture.company.id,
       body: row.body,
     });
 
@@ -260,7 +261,11 @@ function stallingGateway(
     if (outcome instanceof Error) throw outcome;
     return { providerSid: outcome.providerSid };
   };
-  return { sendSms: answer, placeCall: answer };
+  return {
+    sendSms: answer,
+    placeCall: answer,
+    probe: () => Promise.reject(new Error('the outbox test does not check messaging')),
+  };
 }
 
 describe('a worker whose gateway call outlives its claim', () => {

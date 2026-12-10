@@ -44,6 +44,7 @@ export async function runMessageSend(deps: Deps, payload: unknown): Promise<void
       claimed.channel === 'voice'
         ? await deps.gateway.placeCall({
             from: target.fromPhone,
+            companyId: claimed.companyId,
             to: target.toPhone,
             // The provider fetches the words from this URL when the call
             // connects, so the row's id travels in it rather than the body.
@@ -51,6 +52,7 @@ export async function runMessageSend(deps: Deps, payload: unknown): Promise<void
           })
         : await deps.gateway.sendSms({
             from: target.fromPhone,
+            companyId: claimed.companyId,
             to: target.toPhone,
             body: target.body,
           });

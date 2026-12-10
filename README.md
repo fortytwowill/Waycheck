@@ -14,7 +14,7 @@ text message.
 - **Risk Score** — answers are weighted to decide who approves a Journey.
 - **Web console** — Live Board for Monitors and Admins, refreshed every 15 seconds.
 - **No silent failure** — delivery tracking, retries, a separate Watchdog, and degraded-mode alerts.
-- **Per-Company settings** — Twilio and Maps credentials, risk weights, timers, fallbacks.
+- **Per-Company settings** — Twilio, Resend and Maps credentials are stored encrypted per Company, and texts are sent from each Company's own Twilio account.
 
 ## Screenshots
 
@@ -32,13 +32,9 @@ text message.
 
 ## Not yet safe for a real Traveller
 
-`SMS_PROVIDER` defaults to `fake`, and sending for real takes an explicit
-`SMS_PROVIDER=twilio` plus credentials. **Leave it as `fake`.** Use test phone
-numbers only. Do not point Waycheck at a real Twilio number, and do not enrol
-a real Traveller, until these are built: the hourly per-Company messaging health
-check, the Daylight Window, Routes and Maps, and Incidents. Monitor acknowledge
-is in now (Live Board, `POST /api/console/journeys/:journeyId/acknowledge`).
-See `docs/BUILD-PLAN-CONSOLE.md` for the status of each issue.
+`SMS_PROVIDER` defaults to `fake`. Sending for real takes `SMS_PROVIDER=twilio`, `WAYCHECK_CREDENTIALS_KEY`, `PUBLIC_BASE_URL`, `MAPS_PROVIDER=google`, and the Twilio credentials each Company saves in Settings. **Leave it as `fake`.** Use test phone numbers only.
+
+Do not point Waycheck at a real Twilio number, and do not enrol a real Traveller, until one tour against a real Twilio number has checked the paths that talk to Twilio: the per-Company gateway, the messaging health check and the webhook signature checks. Those paths are tested only up to the SDK call. The Approver's reply path is verified end to end. Monitor acknowledge is in now (Live Board, `POST /api/console/journeys/:journeyId/acknowledge`). See `docs/BUILD-PLAN-CONSOLE.md` for the status of each issue.
 
 The Console otherwise exists: magic-link sign-in (`/sign-in`) and, for Monitors
 and Admins, the **Live Board** at `/console/live-board` — every Journey underway

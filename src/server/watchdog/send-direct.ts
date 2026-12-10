@@ -57,6 +57,7 @@ export async function sendDirect(
   try {
     ({ providerSid } = await deps.gateway.sendSms({
       from: message.fromPhone,
+      companyId: message.companyId,
       to: message.toPhone,
       body: message.body,
     }));

@@ -46,6 +46,13 @@ const FALLBACK = {
   email: 'frankie@example.com',
 } as const;
 
+/** The Approver list's first position: who is asked about a departure or an extension. */
+const APPROVER = {
+  name: 'Avery Approver',
+  phone: '+14035550104',
+  email: 'approver@example.com',
+} as const;
+
 async function main(): Promise<void> {
   assertLocalDatabaseTarget('seed');
   const url = process.env.DATABASE_URL;
@@ -73,6 +80,7 @@ async function main(): Promise<void> {
       ['monitor', MONITOR],
       ['traveller', TRAVELLER],
       ['monitor', FALLBACK],
+      ['approver', APPROVER],
     ] as const) {
       await db
         .insert(person)
@@ -195,14 +203,15 @@ async function main(): Promise<void> {
       .where(
         and(
           eq(person.companyId, seededCompany.id),
-          sql`${person.phone} in (${MONITOR.phone}, ${FALLBACK.phone})`,
+          sql`${person.phone} in (${MONITOR.phone}, ${FALLBACK.phone}, ${APPROVER.phone})`,
         ),
       );
     const morgan = listed.find((who) => who.phone === MONITOR.phone);
     const frankie = listed.find((who) => who.phone === FALLBACK.phone);
+    const avery = listed.find((who) => who.phone === APPROVER.phone);
 
-    if (!morgan || !frankie) {
-      throw new Error('Seed failed: the Monitor or the Fallback was not found after upsert.');
+    if (!morgan || !frankie || !avery) {
+      throw new Error('Seed failed: the Monitor, the Fallback or the Approver was not found after upsert.');
     }
 
     await db
@@ -211,6 +220,11 @@ async function main(): Promise<void> {
         { companyId: seededCompany.id, ladder: 'monitor', personId: morgan.id, position: 1 },
         { companyId: seededCompany.id, ladder: 'monitor', personId: frankie.id, position: 2 },
       ])
+      .onConflictDoNothing();
+
+    await db
+      .insert(fallback)
+      .values({ companyId: seededCompany.id, ladder: 'approver', personId: avery.id, position: 1 })
       .onConflictDoNothing();
 
     const counts = await db.execute<{ companies: string; people: string }>(sql`

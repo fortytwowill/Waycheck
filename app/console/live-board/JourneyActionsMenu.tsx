@@ -1,29 +1,34 @@
 import { ActionIcon, Menu } from '@mantine/core';
-import { IconCircleCheck, IconClockPlus, IconDotsVertical, IconPhoneCall, IconTimeline } from '@tabler/icons-react';
+import { IconAlertTriangle, IconCircleCheck, IconClockPlus, IconDotsVertical, IconPhoneCall, IconTimeline } from '@tabler/icons-react';
 
 /**
  * The per-row actions on the Live Board. The Timeline is for everyone who can
- * read the board; Add time and Close Journey only for those who may act.
+ * read the board; Add time, Resolve Incident and Close Journey only for those who
+ * may act. Resolve Incident appears only while an Incident is open on the row.
  */
 
 interface Props {
   readonly travellerName: string;
   readonly canAct: boolean;
   readonly canAcknowledge: boolean;
+  readonly canResolveIncident: boolean;
   readonly onTimeline: () => void;
   readonly onAcknowledge: () => void;
   readonly onExtend: () => void;
   readonly onClose: () => void;
+  readonly onResolveIncident: () => void;
 }
 
 export function JourneyActionsMenu({
   travellerName,
   canAct,
   canAcknowledge,
+  canResolveIncident,
   onTimeline,
   onAcknowledge,
   onExtend,
   onClose,
+  onResolveIncident,
 }: Props) {
   return (
     <Menu position="bottom-end" withinPortal>
@@ -41,6 +46,11 @@ export function JourneyActionsMenu({
             {canAcknowledge && (
               <Menu.Item leftSection={<IconPhoneCall size={14} />} onClick={onAcknowledge}>
                 Acknowledge (I am calling)
+              </Menu.Item>
+            )}
+            {canResolveIncident && (
+              <Menu.Item color="red" leftSection={<IconAlertTriangle size={14} />} onClick={onResolveIncident}>
+                Resolve Incident
               </Menu.Item>
             )}
             <Menu.Item leftSection={<IconClockPlus size={14} />} onClick={onExtend}>

@@ -56,8 +56,12 @@ const envSchema = z.object({
    * deploying (invariant 5).
    */
   SMS_PROVIDER: z.enum(['fake', 'twilio'], { error: 'must be "fake" or "twilio"' }).optional(),
-  TWILIO_ACCOUNT_SID: z.string().min(1).optional(),
-  TWILIO_AUTH_TOKEN: z.string().min(1).optional(),
+  /**
+   * Which maps service answers Routes. `fake` gives one fixed made-up Route for tests
+   * and local runs; a real Traveller needs `google`, and SMS_PROVIDER=twilio refuses
+   * to start without it (docs/adr/0014).
+   */
+  MAPS_PROVIDER: z.enum(['fake', 'google'], { error: 'must be "fake" or "google"' }).optional(),
   TWILIO_STATUS_CALLBACK_URL: z.url({ error: 'must be an absolute http(s) URL' }).optional(),
   /**
    * The public origin Twilio was configured to call, for example
@@ -89,8 +93,8 @@ const envSchema = z.object({
   MAIL_FROM: z.string().min(1).optional(),
   /**
    * Where an Undelivered Alert goes. `SPEC.md` Reliability 2 wants all Admins
-   * and the platform operator; until Better Auth gives an Admin an identity,
-   * this single address is the operator.
+   * and the platform operator; until Admins are wired as recipients, this
+   * single address is the only one that receives it.
    */
   OPERATOR_EMAIL: z
     .string()
@@ -116,6 +120,11 @@ export const MAX_BAD_INPUT = 3;
 export const MAX_SEND_ATTEMPTS = 5;
 export const MAX_JOURNEY_HOURS = 14;
 export const DEPARTURE_PAST_TOLERANCE_MIN = 15;
+
+/** Break time added to a drive: 10 minutes for every driving hour, in proportion (docs/adr/0014). */
+export const BREAK_ALLOWANCE_MIN_PER_DRIVING_HOUR = 10;
+/** Most Routes the Traveller is offered to choose from. */
+export const MAX_ROUTE_OPTIONS = 3;
 
 /** How long an enrolment link works. A resend issues a fresh link. */
 export const ENROLMENT_LINK_TTL_DAYS = 7;
@@ -230,6 +239,9 @@ export const JOB_RETRY_DELAY_SECONDS = 15;
 /** The sweep runs every minute, which is the resolution the outbox needs. */
 export const MESSAGE_SWEEP_CRON = '* * * * *';
 
+/** The messaging health check runs at the top of every hour. Not editable per Company. */
+export const MESSAGING_CHECK_CRON = '0 * * * *';
+
 /** Defaults for the overridable timings. Minutes. */
 const DEFAULTS = {
   // Amended from 10 by the spec decision recorded on issue #2: a driver needs
@@ -302,8 +314,7 @@ export interface Config {
   readonly jobOverdueGraceMin: number;
   readonly deadmanUrl: string | undefined;
   readonly smsProvider: 'fake' | 'twilio';
-  readonly twilioAccountSid: string | undefined;
-  readonly twilioAuthToken: string | undefined;
+  readonly mapsProvider: 'fake' | 'google';
   readonly twilioStatusCallbackUrl: string | undefined;
   readonly publicBaseUrl: string | undefined;
   readonly deliveryWaitMin: number;
@@ -368,9 +379,9 @@ export function loadConfig(env: RawEnv): Config {
   // Invariant 5 and invariant 7. A process that asks to send real texts without
   // credentials must not start: starting it would print every alert to a log
   // while the Traveller believed a Monitor could be reached.
-  if (smsProvider === 'twilio' && (!value.TWILIO_ACCOUNT_SID || !value.TWILIO_AUTH_TOKEN)) {
+  if (smsProvider === 'twilio' && !value.WAYCHECK_CREDENTIALS_KEY) {
     throw new ConfigError(
-      'SMS_PROVIDER=twilio requires TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.',
+      'SMS_PROVIDER=twilio requires WAYCHECK_CREDENTIALS_KEY: each Company\'s Twilio token is stored sealed with it.',
     );
   }
 
@@ -380,6 +391,15 @@ export function loadConfig(env: RawEnv): Config {
     throw new ConfigError(
       'SMS_PROVIDER=twilio requires PUBLIC_BASE_URL: Twilio signs the URL it calls, ' +
         'and the signature cannot be checked against the URL this process sees behind a proxy.',
+    );
+  }
+
+  const mapsProvider = value.MAPS_PROVIDER ?? 'fake';
+  // Routes set the arrival a Journey is held to. A made-up Route for a real
+  // Traveller would promise an arrival nobody computed.
+  if (smsProvider === 'twilio' && mapsProvider !== 'google') {
+    throw new ConfigError(
+      'SMS_PROVIDER=twilio requires MAPS_PROVIDER=google: a real Traveller must never be offered a made-up Route.',
     );
   }
 
@@ -400,8 +420,7 @@ export function loadConfig(env: RawEnv): Config {
     jobOverdueGraceMin: value.JOB_OVERDUE_GRACE_MIN ?? WATCHDOG_DEFAULTS.JOB_OVERDUE_GRACE_MIN,
     deadmanUrl: value.DEADMAN_URL,
     smsProvider,
-    twilioAccountSid: value.TWILIO_ACCOUNT_SID,
-    twilioAuthToken: value.TWILIO_AUTH_TOKEN,
+    mapsProvider,
     twilioStatusCallbackUrl: value.TWILIO_STATUS_CALLBACK_URL,
     publicBaseUrl: value.PUBLIC_BASE_URL,
     deliveryWaitMin: value.DELIVERY_WAIT_MIN ?? MAIL_DEFAULTS.DELIVERY_WAIT_MIN,

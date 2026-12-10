@@ -72,3 +72,24 @@ export async function revokeConsoleAccess(
     ),
   );
 }
+
+/**
+ * Lower-cased, de-duplicated, sorted emails of the Admins: one Company's, or
+ * every Company's when `companyId` is null.
+ */
+export async function listAdminEmails(
+  exec: Executor,
+  companyId: string | null,
+): Promise<readonly string[]> {
+  const rows = await exec
+    .select({ email: sql<string>`lower(${authUser.email})` })
+    .from(authMember)
+    .innerJoin(authUser, eq(authUser.id, authMember.userId))
+    .where(
+      and(
+        eq(authMember.role, 'admin'),
+        companyId === null ? undefined : eq(authMember.organizationId, companyId),
+      ),
+    );
+  return [...new Set(rows.map((row) => row.email))].sort();
+}

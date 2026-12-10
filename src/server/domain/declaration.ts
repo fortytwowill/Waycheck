@@ -1,6 +1,7 @@
 import { declarationHint, type BlockReason, type HintReason } from './messages';
 import { parseTime } from './parse-time';
 import { classifyReply, normaliseReply } from './reply';
+import type { RouteOption } from './route';
 import { ROAD_BY_REPLY, WEATHER_BY_REPLY } from './risk-score';
 import type {
   NightTravelAnswer,
@@ -16,15 +17,17 @@ import type {
  * to the inbound handler, so this module can be read as the answer to a single
  * question: is this answer good, and what do we ask next?
  *
- * Step order and validation are docs/BACKEND.md:185. The seven Risk Score
- * questions sit between the arrival time and the hands-free question.
+ * Step order and validation are docs/BACKEND.md:185. The Route step replaces the
+ * old arrival time: the Traveller picks one of the numbered Routes, and the
+ * arrival follows from it (docs/adr/0014). The seven Risk Score questions sit
+ * between the Route and the hands-free question.
  */
 
 export const DECLARATION_STEPS = [
   'start_point',
   'destination',
   'departure',
-  'arrival',
+  'route',
   'hours_slept',
   'physical_condition',
   'mental_condition',
@@ -48,6 +51,7 @@ export interface DeclaredSoFar {
   readonly startPoint?: string | undefined;
   readonly destination?: string | undefined;
   readonly departure?: Date | undefined;
+  readonly routeChoice?: number | undefined;
   readonly arrival?: Date | undefined;
   readonly minutesSlept?: number | undefined;
   readonly physicalCondition?: number | undefined;
@@ -65,6 +69,8 @@ export interface DeclarationContext {
   readonly now: Date;
   readonly zone: string;
   readonly declared: DeclaredSoFar;
+  /** The Routes offered for this Journey, in the order the Traveller was shown them. */
+  readonly routes?: readonly RouteOption[] | undefined;
 }
 
 export type StepOutcome =
@@ -82,6 +88,8 @@ const PLACE_MAX_LENGTH = 100;
 // ponytail: longer notes are cut, not refused
 const ANSWER_NOTE_MAX_LENGTH = 120;
 const ANSWER_NOTE_MIN_LENGTH = 2;
+
+const MS_PER_SECOND = 1000;
 
 /** The step after `step`, or null when the declaration is complete. */
 export function nextStep(step: DeclarationStep): DeclarationStep | null {
@@ -113,24 +121,27 @@ function answerPlace(
   return accept(declared, step);
 }
 
-function answerTime(
-  step: 'departure' | 'arrival',
-  answer: string,
-  ctx: DeclarationContext,
-): StepOutcome {
-  const parsed = parseTime(answer, {
-    now: ctx.now,
-    zone: ctx.zone,
-    kind: step,
-    departure: ctx.declared.departure,
-  });
-  if (!parsed.ok) return invalid(step, parsed.error.code);
+function answerDeparture(answer: string, ctx: DeclarationContext): StepOutcome {
+  const parsed = parseTime(answer, { now: ctx.now, zone: ctx.zone, kind: 'departure' });
+  if (!parsed.ok) return invalid('departure', parsed.error.code);
+  return accept({ ...ctx.declared, departure: parsed.value }, 'departure');
+}
 
-  const declared =
-    step === 'departure'
-      ? { ...ctx.declared, departure: parsed.value }
-      : { ...ctx.declared, arrival: parsed.value };
-  return accept(declared, step);
+/**
+ * The Route the Traveller picked fixes the arrival: departure plus the Route's
+ * Estimated Duration (docs/adr/0014). The choice is refused when no Route was
+ * offered or the number names none of them.
+ */
+function answerRoute(answer: string, ctx: DeclarationContext): StepOutcome {
+  const choice = parseChoice(answer, ctx.routes ?? []);
+  if (!choice) return invalid('route', 'not_a_route');
+
+  const departure = ctx.declared.departure;
+  if (!departure) throw new Error('the Route was answered before the departure');
+
+  const arrival = new Date(departure.getTime() + choice.value.estimatedDurationSec * MS_PER_SECOND);
+  const routeChoice = (ctx.routes ?? []).indexOf(choice.value) + 1;
+  return accept({ ...ctx.declared, routeChoice, arrival }, 'route');
 }
 
 const HOURS_SLEPT = /^(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:H|HR|HRS|HOUR|HOURS)?$/;
@@ -161,7 +172,7 @@ function answerCondition(
 /** A numbered reply with optional words after it: "7 smoke from fires". */
 const NUMBERED_REPLY = /^(\d)(?:[\s.,:;)-]+(.*))?$/su;
 
-function parseChoice<T>(
+export function parseChoice<T>(
   answer: string,
   choices: readonly T[],
 ): { readonly value: T; readonly words: string } | undefined {
@@ -251,8 +262,9 @@ export function answerStep(
     case 'destination':
       return answerPlace(step, answer, ctx);
     case 'departure':
-    case 'arrival':
-      return answerTime(step, answer, ctx);
+      return answerDeparture(answer, ctx);
+    case 'route':
+      return answerRoute(answer, ctx);
     case 'hours_slept':
       return answerHoursSlept(answer, ctx);
     case 'physical_condition':
@@ -283,7 +295,7 @@ export function firstUnansweredStep(d: DeclaredSoFar): DeclarationStep | null {
     ['start_point', d.startPoint],
     ['destination', d.destination],
     ['departure', d.departure],
-    ['arrival', d.arrival],
+    ['route', d.routeChoice],
     ['hours_slept', d.minutesSlept],
     ['physical_condition', d.physicalCondition],
     ['mental_condition', d.mentalCondition],
