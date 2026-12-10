@@ -58,5 +58,7 @@ export async function POST(
       return noStoreJson(NOT_FOUND, 404);
     case 'no_open_incident':
       return noStoreJson({ error: 'This Journey has no open Incident.' }, 409);
+    case 'not_underway':
+      return noStoreJson({ error: 'This Journey is no longer underway.' }, 409);
   }
 }

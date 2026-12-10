@@ -22,7 +22,8 @@ export type IncidentOutcome =
   | { readonly kind: 'resumed'; readonly skipped: number; readonly nextCheckInAt: Date | undefined; readonly zone: string }
   | { readonly kind: 'closed' }
   | { readonly kind: 'not_found' }
-  | { readonly kind: 'no_open_incident' };
+  | { readonly kind: 'no_open_incident' }
+  | { readonly kind: 'not_underway' };
 
 export interface IncidentResolveInput {
   readonly companyId: string;
@@ -92,7 +93,8 @@ export async function resolveIncidentByMonitor(
 
     if (input.outcome === 'close') {
       const closed = await closeJourneyInTx(tx, jobs, current, by, now);
-      return closed ? { kind: 'closed' } : { kind: 'no_open_incident' };
+      if (!closed) return { kind: 'not_underway' };
+      return { kind: 'closed' };
     }
 
     await resolveIncident(tx, open, { resolution: 'resumed', resolvedByUserId: by.userId, note: by.note }, now);
