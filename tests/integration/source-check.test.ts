@@ -56,7 +56,7 @@ let fixture: Fixture;
 let calls: string[];
 
 beforeEach(async () => {
-  harness = createHarness(START, { WAYCHECK_CREDENTIALS_KEY: 'test-credentials-key-0123456789' + 'abcdef' });
+  harness = createHarness(START, { WAYCHECK_CREDENTIALS_KEY: 'test-credentials-key-0123456789abcdef' });
   await truncateAll(harness.db);
   fixture = await seedFixture(harness.db);
   calls = [];
