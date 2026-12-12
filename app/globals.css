@@ -10,6 +10,17 @@
   min-width: 24px;
 }
 
+/*
+ * Mantine 9 states a Card's direction in `:where([data-orientation])` rules.
+ * A WebView older than Chrome 88 drops `:where()` and keeps only the base
+ * `display: flex`, so the card lays its children out in a row (the sign-in
+ * form beside the heading). The same declaration on the stable class wins
+ * everywhere and is a no-op on modern browsers.
+ */
+.mantine-Card-root[data-orientation='vertical'] {
+  flex-direction: column;
+}
+
 @media (pointer: coarse) {
   .mantine-Button-root,
   .mantine-ActionIcon-root,
