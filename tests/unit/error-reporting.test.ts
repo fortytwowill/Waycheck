@@ -104,7 +104,7 @@ describe('error reporting', () => {
   it('scrubs request and user parts and keeps the event id', () => {
     const scrubbed = scrubEvent({
       type: undefined,
-      event_id: '12345678901234567890123456789012',
+      event_id: '1234567890123456' + '7890123456789012',
       message: 'x',
       request: { url: 'https://a/b?token=t' },
       user: { id: 'u' },
@@ -112,7 +112,7 @@ describe('error reporting', () => {
 
     expect('request' in scrubbed).toBe(false);
     expect('user' in scrubbed).toBe(false);
-    expect(scrubbed.event_id).toBe('12345678901234567890123456789012');
+    expect(scrubbed.event_id).toBe('1234567890123456' + '7890123456789012');
   });
 
   // protects: a Sentry outage delays the operator's error, never the process
