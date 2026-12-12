@@ -3,7 +3,7 @@ import '@mantine/notifications/styles.css';
 import './globals.css';
 
 import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { JetBrains_Mono, Outfit } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { BugReportFooter } from '@/components/bug-report-footer';
@@ -25,6 +25,11 @@ export const metadata: Metadata = {
   title: { default: 'Waycheck', template: 'Waycheck - %s' },
   description: 'Journey management by SMS for people who travel by road.',
 };
+
+// `viewportFit: cover` lets the page reach the notch and the Dynamic Island, and
+// that is what makes `env(safe-area-inset-*)` report real insets in globals.css.
+// The default viewport meta already comes from Next.
+export const viewport: Viewport = { viewportFit: 'cover' };
 
 interface RootLayoutProps {
   children: ReactNode;

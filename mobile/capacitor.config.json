@@ -1,0 +1,9 @@
+{
+  "appId": "ca.fortytwowill.waycheck",
+  "appName": "Waycheck",
+  "webDir": "www",
+  "server": {
+    "url": "https://wills-mac-mini.tail856113.ts.net",
+    "allowNavigation": ["wills-mac-mini.tail856113.ts.net"]
+  }
+}
