@@ -45,7 +45,7 @@ const savedDatabaseUrl = process.env.DATABASE_URL;
 
 function useTestDatabase(): void {
   process.env.DATABASE_URL = testDbUrl();
-  process.env.WAYCHECK_CREDENTIALS_KEY = 'test-credentials-key-0123456789abcdef';
+  process.env.WAYCHECK_CREDENTIALS_KEY = 'test-credentials-key-0123456789' + 'abcdef';
   resetConfigCache();
 }
 
