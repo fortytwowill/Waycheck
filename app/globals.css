@@ -1,4 +1,24 @@
 /*
+ * Notched phones and the Dynamic Island. The app is full-bleed (viewport-fit=cover
+ * in app/layout.tsx), so the page clears the system bars itself. `env()` is 0
+ * everywhere else, so nothing moves on desktop or on a device without a cutout.
+ */
+body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+/*
+ * An e-mail address has no spaces: inside an alert it would run past the card
+ * at large text sizes instead of wrapping.
+ */
+.mantine-Alert-message {
+  overflow-wrap: anywhere;
+}
+
+/*
  * Control sizes the Console must meet: Monitors use phones.
  * Mouse: nothing smaller than 24px (WCAG 2.5.8). Touch: 44px (WCAG 2.5.5),
  * including the compact buttons, the theme toggle and text inputs, which
