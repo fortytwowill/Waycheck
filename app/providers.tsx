@@ -3,6 +3,7 @@
 import { MantineProvider } from '@mantine/core';
 import { Notifications } from '@mantine/notifications';
 import type { ReactNode } from 'react';
+import { NativeStatusBar } from '@/components/native-status-bar';
 import { cssVariablesResolver, theme } from '@/theme';
 
 interface ProvidersProps {
@@ -17,6 +18,7 @@ interface ProvidersProps {
 export function Providers({ children }: ProvidersProps) {
   return (
     <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="auto">
+      <NativeStatusBar />
       <Notifications />
       {children}
     </MantineProvider>
